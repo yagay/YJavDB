@@ -106,6 +106,7 @@ class CatalogActivity : ComponentActivity() {
         val listPrefs = getSharedPreferences("list_display", MODE_PRIVATE)
         val homeOptions = mutableStateOf<HomeOptions?>(null)
         val homeOptionsJs = assets.open("extract_home_options.js").bufferedReader().use { it.readText() }
+        val structureJs = assets.open("diagnose_page_structure.js").bufferedReader().use { it.readText() }
         val paginationJs = assets.open("extract_pagination.js").bufferedReader().use { it.readText() }
         val pagination = mutableStateOf<SitePagination?>(null)
         var failedMainFrame = false
@@ -131,6 +132,47 @@ class CatalogActivity : ComponentActivity() {
         var generation = 0
         fun decode(value: String): String? = runCatching { JSONArray("[" + value + "]").getString(0) }.getOrNull()
         lateinit var browser: WebView
+        var pendingStructureReport: String? = null
+        val saveStructureReport = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+        ) { destination ->
+            val report = pendingStructureReport
+            pendingStructureReport = null
+            if (destination != null && report != null) {
+                val success = runCatching {
+                    contentResolver.openOutputStream(destination)?.use { stream ->
+                        stream.write(report.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination")
+                }.isSuccess
+                android.widget.Toast.makeText(this, if (success) "诊断报告已保存" else "保存失败",
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        fun exportStructureReport() {
+            val url = browser.url ?: return
+            if (!valid(url) || loading.value || loginMode.value || pendingStructureReport != null) {
+                android.widget.Toast.makeText(this, "请先打开并加载普通网页", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            val request = generation
+            browser.evaluateJavascript(structureJs) { value ->
+                if (request != generation || browser.url != url || loginMode.value || isDestroyed || isFinishing) return@evaluateJavascript
+                val raw = decode(value)
+                val report = raw?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                if (report == null || report.optBoolean("excluded")) {
+                    android.widget.Toast.makeText(this, "当前页面不支持结构报告", android.widget.Toast.LENGTH_SHORT).show()
+                    return@evaluateJavascript
+                }
+                report.put("appVersion", BuildConfig.VERSION_NAME)
+                report.put("revision", BuildConfig.BUILD_REVISION)
+                report.put("mode", if (listPrefs.getBoolean("mobile_page", false)) "mobile" else "desktop")
+                report.put("recognizedTabs", homeOptions.value?.takeIf { it.url == url }?.tabs?.size ?: 0)
+                report.put("recognizedFilters", homeOptions.value?.takeIf { it.url == url }?.filters?.size ?: 0)
+                report.put("recognizedSorting", homeOptions.value?.takeIf { it.url == url }?.sorting?.size ?: 0)
+                pendingStructureReport = report.toString(2)
+                saveStructureReport.launch("YJavDB-page-structure-" + System.currentTimeMillis() + ".json")
+            }
+        }
         fun parsePage() {
             val url = browser.url ?: return
             if (!valid(url) || loginMode.value || failedMainFrame || isDestroyed || isFinishing) return
@@ -528,6 +570,10 @@ class CatalogActivity : ComponentActivity() {
                                             DropdownMenuItem(text = { Text("浏览完整网页") },
                                                 onClick = { showMoreActions = false; openWeb(currentUrl.value) },
                                                 leadingIcon = { Icon(Icons.Default.OpenInBrowser, null) })
+                                            DropdownMenuItem(text = { Text("导出网页结构诊断") },
+                                                enabled = !loading.value,
+                                                onClick = { showMoreActions = false; exportStructureReport() },
+                                                leadingIcon = { Icon(Icons.Default.Info, null) })
                                             DropdownMenuItem(text = { Text("刷新数据") },
                                                 onClick = { showMoreActions = false; browser.reload() },
                                                 leadingIcon = { Icon(Icons.Default.Refresh, null) })

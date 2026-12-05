@@ -443,3 +443,25 @@ assert.equal(homeControls.tabs.length,2);
 assert.equal(homeControls.filters.length,1);
 assert.equal(homeControls.sorting.length,1);
 console.log('PASS: home options separate navigation, filtering, sorting and native layout');
+
+
+const diagnosticNode = (href, privateNode=false) => ({
+  tagName:'A',classList:['button'],getAttribute:k=>k==='href'?href:null,
+  hasAttribute:()=>false,matches:()=>false,
+  closest:selector=>selector.startsWith('form')?(privateNode?{}:null):null
+});
+const diagnostic = run('diagnose_page_structure.js',{
+  querySelectorAll:()=>[
+    diagnosticNode('/catalog?sort=latest&filter=privateValue'),
+    diagnosticNode('/login?token=SECRET'),
+    diagnosticNode('/catalog?secret=hidden',true)
+  ]
+},'https://javdb.com/catalog?q=privateSearch');
+assert.equal(diagnostic.controls.length,1);
+assert.equal(diagnostic.controls[0].target.route,'/catalog');
+assert.ok(diagnostic.controls[0].target.queryKeys.includes('sort'));
+assert.ok(!JSON.stringify(diagnostic).includes('privateValue'));
+assert.ok(!JSON.stringify(diagnostic).includes('privateSearch'));
+assert.ok(!JSON.stringify(diagnostic).includes('SECRET'));
+assert.ok(run('diagnose_page_structure.js',{},'https://javdb.com/login').excluded);
+console.log('PASS: page structure diagnostics exclude private controls and parameter values');
