@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(4,store.writableDatabase.version)
+            assertEquals(5,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals("sample",store.magnets().single().label)
@@ -83,7 +83,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(4,store.writableDatabase.version)
+            assertEquals(5,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
         }
@@ -98,10 +98,28 @@ class StoreMigrationTest {
             store.writableDatabase.version = 3
         }
         Store(context).use { store ->
-            assertEquals(4,store.writableDatabase.version)
+            assertEquals(5,store.writableDatabase.version)
             store.pruneObservations(now)
             assertEquals(setOf("/v/recent"),store.loadObservations().keys)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
+        }
+    }
+    @Test fun upgradeFromFourKeepsSavedNamesAndMetadata() {
+        val old = object : SQLiteOpenHelper(context,"catalog.db",null,4) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
+            }
+            override fun onUpgrade(db: SQLiteDatabase,oldVersion: Int,newVersion: Int) = error("unexpected")
+        }
+        val uri = "magnet:?xt=urn:btih:$hash&dn=Sample%20File"
+        old.writableDatabase.execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)",arrayOf(uri,"copy","1 MB",url,1))
+        old.close()
+        Store(context).use { store ->
+            assertEquals(5,store.writableDatabase.version)
+            assertEquals("Sample File",MagnetTools.displayName(store.magnets().single()))
+            store.saveMagnet(Magnet(uri,"LTX","1 MB",url,"Sample File"))
+            assertEquals("Sample File",store.magnets().single().name)
+            assertEquals("LTX",store.magnets().single().label)
         }
     }
 }

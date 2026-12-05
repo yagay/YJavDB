@@ -1,6 +1,7 @@
 package com.yagay.yjavdb
 
 import java.util.Locale
+import java.net.URLDecoder
 
 /** Data-only helpers; no requests to JavDB or other external services. */
 object MagnetTools {
@@ -28,7 +29,26 @@ object MagnetTools {
         return if (value.isFinite() && value >= 0 && value <= Long.MAX_VALUE.toDouble()) value.toLong() else null
     }
 
-    fun subtitles(m: Magnet) = subtitlePattern.containsMatchIn(m.label)
+    private val genericNames = setOf("磁力链接","磁力連結","磁力","复制","複製","复制链接","複製連結","下载","下載","打开","開啟",
+        "magnet","magnet link","copy","copy link","copy magnet","download","open","link","ltx")
+    private fun validName(raw: String): String? {
+        val value = raw.replace(Regex("[\\p{Cntrl}]")," ").trim().take(300)
+        if (value.isBlank() || value.lowercase(Locale.ROOT) in genericNames ||
+            value.startsWith("magnet:",true) || value.startsWith("urn:",true) ||
+            Regex("(?i)LTX[0-9]*").matches(value) || sizePattern.matches(value)) return null
+        return value
+    }
+    /** Display metadata only; never changes the original URI or resource evidence. */
+    private fun embeddedName(uri: String): String? =
+        uri.substringAfter('?',"").substringBefore('#').split('&').firstNotNullOfOrNull { field ->
+            if (!field.substringBefore('=').equals("dn",true)) null else
+                runCatching { URLDecoder.decode(field.substringAfter('=',""),"UTF-8") }
+                    .getOrNull()?.let(::validName)
+        }
+    fun displayNameOrNull(item: Magnet): String? =
+        embeddedName(item.uri) ?: validName(item.name) ?: validName(item.label)
+    fun displayName(item: Magnet): String = displayNameOrNull(item) ?: "磁力链接"
+    fun subtitles(m: Magnet) = subtitlePattern.containsMatchIn(m.label) || subtitlePattern.containsMatchIn(displayName(m))
 
     /** Prefer the variant carrying more metadata for a repeated infohash. */
     fun deduplicate(input: List<Magnet>): List<Magnet> = input
@@ -37,13 +57,16 @@ object MagnetTools {
         .values.map { entries ->
             val preferred = entries.maxWithOrNull(compareBy<Magnet> { LtxMetadata.qualified(it) }
                 .thenBy { it.label.length + if (it.size.isNotBlank()) 100 else 0 })!!
-            preferred.copy(size = preferred.size.ifBlank { entries.firstOrNull { it.size.isNotBlank() }?.size.orEmpty() })
+            // Keep evidence selection independent of the visible name.
+            val bestName = entries.mapNotNull(::displayNameOrNull).maxByOrNull { it.length }.orEmpty()
+            preferred.copy(name = bestName,
+                size = preferred.size.ifBlank { entries.firstOrNull { it.size.isNotBlank() }?.size.orEmpty() })
         }
 
     fun filter(items: List<Magnet>, text: String, subtitlesOnly: Boolean, minMb: Int, maxMb: Int, unknownSize: Boolean): List<Magnet> = items.filter { item ->
         val bytes = sizeBytes(item.size)
-        (text.isBlank() || item.label.contains(text, ignoreCase = true) || item.size.contains(text, ignoreCase = true)) &&
+        (text.isBlank() || displayName(item).contains(text, ignoreCase = true) || item.label.contains(text, ignoreCase = true) || item.size.contains(text, ignoreCase = true)) &&
             (!subtitlesOnly || subtitles(item)) &&
             (bytes == null && unknownSize || bytes != null && bytes >= minMb.toLong() * 1_000_000L && (maxMb == 0 || bytes <= maxMb.toLong() * 1_000_000L))
-    }.sortedWith(compareByDescending<Magnet> { sizeBytes(it.size) ?: -1L }.thenBy { it.label })
+    }.sortedWith(compareByDescending<Magnet> { sizeBytes(it.size) ?: -1L }.thenBy { displayName(it) })
 }

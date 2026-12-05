@@ -79,7 +79,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                 { openSection = if (openSection == "magnets") "" else "magnets" }) {}
         }
         if (openSection == "magnets") items(db.magnets, key = { it.uri }) { item ->
-            ListItem(headlineContent = { Text(item.label, maxLines = 2) },
+            ListItem(headlineContent = { Text(MagnetTools.displayName(item), maxLines = 2) },
                 supportingContent = { Text(item.size) }, modifier = Modifier.clickable { onCopy(item) })
         }
         item {

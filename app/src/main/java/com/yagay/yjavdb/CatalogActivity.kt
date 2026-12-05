@@ -444,7 +444,7 @@ class CatalogActivity : ComponentActivity() {
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(magnets, key = { it.uri }) { magnet ->
                                     ListItem(
-                                        headlineContent = { Text(magnet.label.ifBlank { "磁力链接" }, maxLines = 3) },
+                                        headlineContent = { Text(MagnetTools.displayName(magnet), maxLines = 3) },
                                         trailingContent = {
                                             Icon(Icons.Default.ChevronRight, contentDescription = "打开操作")
                                         },
@@ -465,7 +465,7 @@ class CatalogActivity : ComponentActivity() {
                             title = { Text("磁力链接") },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(magnet.label.ifBlank { "请选择操作" }, maxLines = 4)
+                                    Text(MagnetTools.displayName(magnet), maxLines = 4)
                                     ResourceBadges(ResourceFlags(LtxMetadata.qualified(magnet),
                                         MagnetTools.hash(magnet.uri)?.let { resourceState.mirror.owns(it) } == true))
                                     TextButton(onClick = { repository.saveMagnet(magnet) }) { Text("收藏链接") }

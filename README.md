@@ -167,3 +167,7 @@ The Activity lifecycle owns a single sequential worker; Compose only publishes t
 The two transport readers implement a shared data-source contract. Progress distinguishes cache hits and processed viewport items. Since a single foreground worker is the only automatic reader, it serializes and deduplicates identities rather than maintaining a redundant pool of simultaneous in-flight requests.
 
 Confirmed-marker observation TTL now includes a permanent option. It relies on durable positive evidence rather than timestamps, so ordinary observation pruning or clearing does not invalidate a confirmed marker. Nonmatching observations retain a finite independent TTL. The detail-only switch disables list scheduling and list-derived evidence updates while preserving existing badges and normal detail observations. Turning it off restores the previously chosen list mode. Storage-account ownership still follows current mirror freshness.
+
+### Resource display names
+
+Display names are derived from metadata already returned by existing reads. The original URI, label/evidence and size remain separate. Duplicate rows retain a display name independently of the selected evidence record, and SQLite v5 preserves a display-name field for saved entries. Existing records are compatible and can recover a name from their existing metadata. No new network requests or resource sources are introduced.

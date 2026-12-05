@@ -6,9 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
-data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "")
+data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 4) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -16,11 +16,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 4)
         upgradeTo2(db)
         upgradeTo3(db)
         upgradeTo4(db)
+        upgradeTo5(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
         if (oldVersion < 3) upgradeTo3(db)
         if (oldVersion < 4) upgradeTo4(db)
+        if (oldVersion < 5) upgradeTo5(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -32,6 +34,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 4)
     }
     private fun upgradeTo4(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS resource_observation_checked ON resource_observation(checked DESC, work_key)")
+    }
+    private fun upgradeTo5(db: SQLiteDatabase) {
+        val columns = db.rawQuery("PRAGMA table_info(magnets)",null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+        }
+        if ("display_name" !in columns) db.execSQL("ALTER TABLE magnets ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
     }
     internal fun pruneObservations(now: Long) {
         val cutoff = now - 168L * 3_600_000L
@@ -137,11 +145,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 4)
     fun saveMagnet(item: Magnet) {
         val cv = ContentValues().apply {
             put("uri", item.uri); put("label", item.label.take(300)); put("size", item.size.take(100));
+            put("display_name", MagnetTools.displayNameOrNull(item).orEmpty())
             put("page_url", item.pageUrl); put("added", System.currentTimeMillis())
         }
         writableDatabase.insertWithOnConflict("magnets", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
     fun magnets(): List<Magnet> = readableDatabase.rawQuery(
-        "SELECT uri,label,size,page_url FROM magnets ORDER BY added DESC LIMIT 500", null
-    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Magnet(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "", cursor.getString(3) ?: "")) } }
+        "SELECT uri,label,size,page_url,display_name FROM magnets ORDER BY added DESC LIMIT 500", null
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Magnet(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "", cursor.getString(3) ?: "", cursor.getString(4) ?: "")) } }
 }
