@@ -11,7 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -21,8 +22,9 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
     grid: LazyGridState, cards: List<MovieCard>, agent: String, active: Boolean) {
     val settings by controller.settings.collectAsState()
     val status by controller.status.collectAsState()
+    val progress by controller.progress.collectAsState()
     val currentCards by rememberUpdatedState(cards.map { it.url }.toSet())
-    val requests = remember(route) { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val requests = remember(route) { Channel<Unit>(Channel.CONFLATED) }
     fun visible(): List<String> = grid.layoutInfo.visibleItemsInfo.mapNotNull { item ->
         (item.key as? String)?.takeIf { it in currentCards }
     }
@@ -39,7 +41,7 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
                             }
                         }
                     }
-            } else requests.collect { controller.scan(visible(),agent) { url ->
+            } else requests.receiveAsFlow().collect { controller.scan(visible(),agent) { url ->
                 !grid.isScrollInProgress && url in visible()
             } }
         }
@@ -49,11 +51,13 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
         // would change visibleItemsInfo and cancel the running request.
         Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(status.label.ifBlank { if (settings.mode == ResourceScanMode.VISIBLE) "可见条目自动检测" else "手动检测" },
+            val message = if (status == ResourceScanStatus.RUNNING) "正在检测 ${progress.first}/${progress.second}" else
+                status.label.ifBlank { if (settings.mode == ResourceScanMode.VISIBLE) "可见条目自动检测" else "手动检测" }
+            Text(message,
                 style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (settings.mode == ResourceScanMode.MANUAL) TextButton(
-                onClick = { requests.tryEmit(Unit) }, enabled = active && status != ResourceScanStatus.RUNNING) {
+                onClick = { requests.trySend(Unit) }, enabled = active && status != ResourceScanStatus.RUNNING) {
                 Text("检测可见条目")
             }
         }
@@ -64,14 +68,14 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
 internal fun ResourceScanSettingsPanel(controller: ResourcePreviewController) {
     val settings by controller.settings.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    Text("读取可见条目的资源标记，不打开详情页面。遇到网站限制立即暂停。",
+    Text("优先轻量读取，可见条目按需检测。遇到网站限制立即暂停。",
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
     ResourceScanMode.entries.forEach { mode ->
         ListItem(headlineContent = { Text(mode.label) },
             leadingContent = { RadioButton(selected = settings.mode == mode,
                 onClick = { controller.update(settings.copy(mode = mode)) }) })
     }
-    Text("检测缓存有效期", modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+    Text("已确认标记的检测缓存有效期", modifier = Modifier.padding(start = 16.dp, top = 8.dp),
         style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {

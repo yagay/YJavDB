@@ -11,7 +11,8 @@ internal data class CatalogDataState(
     val bookmarks: List<Page> = emptyList(),
     val history: List<Page> = emptyList(),
     val magnets: List<Magnet> = emptyList(),
-    val works: Map<String, WorkEvidence> = emptyMap()
+    val works: Map<String, WorkEvidence> = emptyMap(),
+    val observations: Map<String, ResourceObservation> = emptyMap()
 )
 
 /** Serialize DB operations on IO. No database queries in Compose or WebView callbacks. */
@@ -27,7 +28,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     private suspend fun initialize() {
         if (!initialized) {
             migrateWorkEvidence(app, store)
-            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence())
+            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations())
             initialized = true
             diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
         }
@@ -65,8 +66,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         }
         val rows = snapshot.magnetRows.orEmpty()
         if (rows.isNotEmpty()) {
-            recordEvidence(key, rows)
-            ResourceScanCache(app).record(snapshot.url)
+            recordObservation(key, rows)
         }
     }
     suspend fun observePreview(url: String, rows: List<Magnet>): Boolean = withContext(Dispatchers.IO) {
@@ -75,7 +75,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             lock.withLock {
                 initialize()
                 if (rows.none { MagnetTools.hash(it.uri) != null }) return@withLock false
-                recordEvidence(key, rows)
+                recordObservation(key, rows)
                 val merged = mutable.value.works[key] ?: WorkEvidence()
                 diagnostics.event("preview_index_verified","hashes" to merged.hashes.size,"ltx" to merged.ltx.size)
                 true
@@ -83,17 +83,30 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
     }
-    private fun recordEvidence(key: String, rows: List<Magnet>) {
+    suspend fun prepareScan(): Boolean = withContext(Dispatchers.IO) {
+        try { lock.withLock { initialize() }; true }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
+    }
+    fun scanFresh(url: String, hours: Int): Boolean =
+        mutable.value.observations[workKey(url)]?.fresh(System.currentTimeMillis(),hours) == true
+    fun clearScanObservations() = work("clear_observations") {
+        store.clearObservations()
+        mutable.value = mutable.value.copy(observations = emptyMap())
+    }
+    private fun recordObservation(key: String, rows: List<Magnet>) {
         val evidence = WorkEvidence.from(rows)
-        if (evidence.hashes.isNotEmpty()) {
-            val old = mutable.value.works[key] ?: WorkEvidence()
-            val merged = old.merge(evidence)
-            if (old != merged) {
-                store.writeEvidence(key, evidence)
-                mutable.value = mutable.value.copy(works = mutable.value.works + (key to merged))
-                diagnostics.event("work_evidence", "hashes" to evidence.hashes.size, "ltx" to evidence.ltx.size)
-            }
-        }
+        if (evidence.hashes.isEmpty()) return
+        val old = mutable.value.works[key] ?: WorkEvidence()
+        val merged = old.merge(evidence)
+        val stamp = ResourceObservation(System.currentTimeMillis(),evidence.ltx.isNotEmpty())
+        store.writeResourceObservation(key,evidence.takeIf { old != merged },stamp)
+        val observations = mutable.value.observations + (key to stamp)
+        mutable.value = mutable.value.copy(
+            works = if (old == merged) mutable.value.works else mutable.value.works + (key to merged),
+            observations = if (observations.size <= 2000) observations
+                else observations.entries.sortedByDescending { it.value.at }.take(2000).associate { it.key to it.value })
+        if (old != merged) diagnostics.event("work_evidence", "hashes" to evidence.hashes.size, "ltx" to evidence.ltx.size)
     }
     fun remember(card: MovieCard) = work("metadata") { store.rememberMetadata(card) }
     fun saveMagnet(magnet: Magnet) = work("save_resource") {

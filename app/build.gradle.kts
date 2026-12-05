@@ -27,6 +27,8 @@ dependencies {
  implementation("androidx.compose.material3:material3")
  implementation("androidx.compose.material:material-icons-extended")
  implementation("io.coil-kt:coil-compose:2.7.0")
+ implementation("com.squareup.okhttp3:okhttp:4.12.0")
+ implementation("org.jsoup:jsoup:1.18.3")
  testImplementation("junit:junit:4.13.2")
  testImplementation("org.robolectric:robolectric:4.14.1")
 }

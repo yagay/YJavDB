@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(2,store.writableDatabase.version)
+            assertEquals(3,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals("sample",store.magnets().single().label)
@@ -64,5 +64,28 @@ class StoreMigrationTest {
             assertEquals(WorkEvidence(setOf(hash,other),setOf(hash)),store.loadEvidence()["/v/example"])
         }
         assertTrue(prefs.getBoolean("sqlite_migrated_v2",false))
+    }
+    @Test fun versionThreeObservationStoragePreservesEvidenceOnClear() {
+        Store(context).use { store ->
+            store.writeEvidence("/v/example",WorkEvidence(setOf(hash),setOf(hash)))
+            val value = ResourceObservation(1000,true)
+            store.recordObservation("/v/example",value)
+            assertEquals(value,store.loadObservations()["/v/example"])
+            store.clearObservations()
+            assertTrue(store.loadObservations().isEmpty())
+            assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
+        }
+    }
+    @Test fun upgradeFromVersionTwoKeepsEvidence() {
+        Store(context).use { store ->
+            store.writeEvidence("/v/example",WorkEvidence(setOf(hash),setOf(hash)))
+            store.writableDatabase.execSQL("DROP TABLE resource_observation")
+            store.writableDatabase.version = 2
+        }
+        Store(context).use { store ->
+            assertEquals(3,store.writableDatabase.version)
+            assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
+            assertTrue(store.loadObservations().isEmpty())
+        }
     }
 }

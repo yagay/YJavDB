@@ -8,21 +8,45 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 2) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
         upgradeTo2(db)
+        upgradeTo3(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
+        if (oldVersion < 3) upgradeTo3(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
         db.execSQL("CREATE INDEX IF NOT EXISTS work_evidence_hash ON work_evidence(hash)")
         db.execSQL("CREATE TABLE IF NOT EXISTS work_metadata(work_key TEXT PRIMARY KEY, cover TEXT NOT NULL, code TEXT NOT NULL)")
     }
+    private fun upgradeTo3(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS resource_observation(work_key TEXT PRIMARY KEY, checked INTEGER NOT NULL, positive INTEGER NOT NULL)")
+    }
+    internal fun loadObservations(): Map<String, ResourceObservation> = readableDatabase.rawQuery(
+        "SELECT work_key,checked,positive FROM resource_observation",null).use { cursor ->
+        buildMap { while (cursor.moveToNext()) put(cursor.getString(0),ResourceObservation(cursor.getLong(1),cursor.getInt(2)!=0)) }
+    }
+    internal fun recordObservation(key: String, value: ResourceObservation) {
+        val values = ContentValues().apply { put("work_key",key); put("checked",value.at); put("positive",if (value.positive) 1 else 0) }
+        writableDatabase.insertWithOnConflict("resource_observation",null,values,SQLiteDatabase.CONFLICT_REPLACE)
+        writableDatabase.execSQL("DELETE FROM resource_observation WHERE work_key IN (SELECT work_key FROM resource_observation ORDER BY checked DESC, work_key LIMIT -1 OFFSET 2000)")
+    }
+    internal fun writeResourceObservation(key: String, evidence: WorkEvidence?, stamp: ResourceObservation) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (evidence != null) writeEvidence(key,evidence)
+            recordObservation(key,stamp)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    internal fun clearObservations() { writableDatabase.delete("resource_observation",null,null) }
     internal fun loadEvidence(): Map<String, WorkEvidence> {
         val hashes = linkedMapOf<String, MutableSet<String>>()
         val ltx = linkedMapOf<String, MutableSet<String>>()
