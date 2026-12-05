@@ -419,3 +419,27 @@ assert.equal(pager.previous,'https://javdb.com/catalog?page=1');
 assert.equal(sortGroup.links[0].kind,'SORT');
 assert.equal(actualTags.groups[0].links[0].kind,'MULTIPLE');
 console.log('PASS: typed controls and explicit pagination');
+
+
+// Home controls distinguish UI layout, actual list tabs, filtering and sorting.
+const homeNode=(title,href,group,selected=false)=>({
+  textContent:title,getAttribute:k=>k==='href'?href:null,
+  matches:()=>selected,closest:selector=>selector.startsWith('header')?null:
+    selector.startsWith('.tabs')?(group==='tab'?{}:null):
+    selector.startsWith('.sort')?(group==='sort'?{}:null):null
+});
+const homeControls=run('extract_home_options.js',{
+  querySelectorAll:()=>[
+    homeNode('All','/?type=all','tab',true),
+    homeNode('Category','/?type=other','tab'),
+    homeNode('Available','/?status=ready','filter'),
+    homeNode('Sorted by date','/?sort=date','sort'),
+    homeNode('Large Cover','/?layout=large','filter'),
+    homeNode('Page 2','/?page=2','filter'),
+    homeNode('External','https://example.com/','filter')
+  ]
+},'https://javdb.com/');
+assert.equal(homeControls.tabs.length,2);
+assert.equal(homeControls.filters.length,1);
+assert.equal(homeControls.sorting.length,1);
+console.log('PASS: home options separate navigation, filtering, sorting and native layout');

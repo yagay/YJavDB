@@ -103,6 +103,9 @@ class CatalogActivity : ComponentActivity() {
         val directory = mutableStateOf<SiteDirectory?>(null)
         val siteFilters = mutableStateOf<SiteFilters?>(null)
         val filterCache = PageCache<SiteFilters>()
+        val listPrefs = getSharedPreferences("list_display", MODE_PRIVATE)
+        val homeOptions = mutableStateOf<HomeOptions?>(null)
+        val homeOptionsJs = assets.open("extract_home_options.js").bufferedReader().use { it.readText() }
         val paginationJs = assets.open("extract_pagination.js").bufferedReader().use { it.readText() }
         val pagination = mutableStateOf<SitePagination?>(null)
         var failedMainFrame = false
@@ -168,6 +171,21 @@ class CatalogActivity : ComponentActivity() {
                                 if (parsed.groups.isNotEmpty()) filterCache.put(url, parsed)
                             }
                             android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}, depth=${parsed.groups.maxOfOrNull { it.path.size } ?: 0}")
+                        }
+                    }
+                }
+            }
+            browser.evaluateJavascript(homeOptionsJs) { value ->
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
+                    decode(value)?.let { raw ->
+                        runCatching { HomeOptions.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let { parsed ->
+                            homeOptions.value = parsed.copy(
+                                tabs = parsed.tabs.filter { valid(it.url) },
+                                filters = parsed.filters.filter { valid(it.url) },
+                                sorting = parsed.sorting.filter { valid(it.url) })
+                            android.util.Log.d("YJavDB", "Home options: tabs=" + parsed.tabs.size +
+                                ", filters=" + parsed.filters.size + ", sorting=" + parsed.sorting.size +
+                                ", unknown=" + parsed.unrecognized)
                         }
                     }
                 }
@@ -263,7 +281,8 @@ class CatalogActivity : ComponentActivity() {
             // screen stays native and mobile sized. No separate scraping requests.
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
-            settings.userAgentString = desktopUserAgent(this@CatalogActivity)
+            settings.userAgentString = if (listPrefs.getBoolean("mobile_page", false))
+                WebSettings.getDefaultUserAgent(this@CatalogActivity) else desktopUserAgent(this@CatalogActivity)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             webChromeClient = WebChromeClient()
@@ -276,6 +295,7 @@ class CatalogActivity : ComponentActivity() {
                     generation++
                     failedMainFrame = false
                     pagination.value = null
+                    homeOptions.value = null
                     loading.value = true
                     detailStatus.value = "正在读取桌面版 JavDB 网页..."
                     pageStatus.value = "正在读取桌面网站..."
@@ -344,6 +364,9 @@ class CatalogActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
                 var tab by remember { mutableStateOf(PageTab.HOME) }
                 val gridStates = remember { PageCache<LazyGridState>() }
+                var largeCover by remember { mutableStateOf(listPrefs.getBoolean("large_cover", false)) }
+                var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
+                var homeFiltersExpanded by remember { mutableStateOf(true) }
                 var showSiteMenu by remember { mutableStateOf(false) }
                 var showMoreActions by remember { mutableStateOf(false) }
                 var showDirectory by remember { mutableStateOf(true) }
@@ -667,46 +690,36 @@ class CatalogActivity : ComponentActivity() {
                                         }
                                     } else {
                                     if (tab == PageTab.HOME) {
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            AssistChip(onClick = {
-                                                tab = PageTab.HOME
-                                                showDirectory = false
-                                                openSite(SITE)
-                                            }, label = { Text("最新") })
-                                            navigation.value?.categories.orEmpty().distinctBy { it.url }.forEach { category ->
-                                                AssistChip(onClick = { openCategory(category.url) },
-                                                    label = { Text(category.title) })
+                                        val options = homeOptions.value?.takeIf { it.url == currentUrl.value }
+                                        HomeListControls(
+                                            options = options,
+                                            fallback = siteFilters.value?.takeIf { it.url == currentUrl.value },
+                                            loading = loading.value,
+                                            expanded = homeFiltersExpanded,
+                                            onExpand = { homeFiltersExpanded = it },
+                                            largeCover = largeCover,
+                                            onCover = {
+                                                largeCover = it
+                                                listPrefs.edit().putBoolean("large_cover", it).apply()
+                                            },
+                                            onOpen = { url ->
+                                                if (!loading.value && valid(url)) openSite(url)
+                                            },
+                                            onMenu = { showSiteMenu = true },
+                                            onAllOptions = { showFilters = true },
+                                            mobilePage = mobilePage,
+                                            onMobilePage = {
+                                                if (mobilePage != it && !loading.value) {
+                                                    mobilePage = it
+                                                    listPrefs.edit().putBoolean("mobile_page", it).apply()
+                                                    filterCache.clear()
+                                                    browser.settings.userAgentString = if (it)
+                                                        WebSettings.getDefaultUserAgent(this@CatalogActivity)
+                                                    else desktopUserAgent(this@CatalogActivity)
+                                                    browser.reload()
+                                                }
                                             }
-                                            AssistChip(onClick = { openCategory(SITE + "tags") }, label = { Text("分类") })
-                                            AssistChip(onClick = { openCategory(SITE + "actors") }, label = { Text("演员") })
-                                            AssistChip(onClick = { openCategory(SITE + "rankings") }, label = { Text("排行") })
-                                            AssistChip(onClick = { showSiteMenu = true }, label = { Text("更多") })
-                                        }
-                                    }
-                                    if (tab == PageTab.HOME && navigation.value?.links?.isNotEmpty() == true) {
-
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                                                .padding(horizontal = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            navigation.value?.links?.filter { it.path.isEmpty() }?.distinctBy { it.url }?.filterNot { link ->
-                                                val title = link.title.trim().lowercase()
-                                                val path = Uri.parse(link.url).path.orEmpty()
-                                                title in setOf("censored", "uncensored", "western",
-                                                    "有码", "有碼", "无码", "無碼", "欧美", "歐美") &&
-                                                    path.startsWith("/actors")
-                                            }?.forEach { link ->
-                                                AssistChip(onClick = {
-                                                    val label = link.title.trim().lowercase()
-                                                    if (label in setOf("最新", "latest", "newest")) {
-                                                        tab = PageTab.HOME
-                                                        showDirectory = false
-                                                        openSite(SITE)
-                                                    } else openCategory(link.url)
-                                                }, label = { Text(link.title, maxLines = 1) })
-                                            }
-                                        }
+                                        )
                                     }
                                     if (tab == PageTab.LIST || tab == PageTab.RANK) {
                                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -771,13 +784,13 @@ class CatalogActivity : ComponentActivity() {
                                         )
                                     } else if (cards.isEmpty()) Text(pageStatus.value,
                                         modifier = Modifier.padding(16.dp))
-                                    else LazyVerticalGrid(columns = GridCells.Fixed(3),
+                                    else LazyVerticalGrid(columns = GridCells.Fixed(if (largeCover) 1 else 3),
                                         state = gridState,
                                         contentPadding = PaddingValues(8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         items(cards, key = { it.url }) { movie ->
-                                            PosterCard(movie, browser.settings.userAgentString, onImageFailure = { imageFailures.value++ }) { openMovie(movie) }
+                                            PosterCard(movie, browser.settings.userAgentString, onImageFailure = { imageFailures.value++ }, largeCover = largeCover) { openMovie(movie) }
                                         }
                                         item {
                                             OutlinedButton(
@@ -1008,11 +1021,11 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
 }
 
 @Composable
-private fun PosterCard(movie: MovieCard, userAgent: String, onImageFailure: () -> Unit, onClick: () -> Unit) {
+private fun PosterCard(movie: MovieCard, userAgent: String, onImageFailure: () -> Unit, largeCover: Boolean = false, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp)) {
         CoverImage(url = movie.cover, referrer = movie.url, userAgent = userAgent,
-            title = movie.title, modifier = Modifier.fillMaxWidth().aspectRatio(0.70f),
+            title = movie.title, modifier = Modifier.fillMaxWidth().aspectRatio(if (largeCover) 1.45f else 0.70f),
             onFailure = onImageFailure)
         Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
             Text(movie.code.ifBlank { "影片" }, fontWeight = FontWeight.SemiBold,
