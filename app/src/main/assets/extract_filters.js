@@ -3,11 +3,11 @@
   const allowed = raw => {
     try {
       const url = new URL(raw, location.href);
-      return url.protocol === 'https:' &&
+      return raw && !/^\s*#/.test(raw) && !url.username && !url.password && url.protocol === 'https:' &&
         (url.hostname === 'javdb.com' || url.hostname.endsWith('.javdb.com')) ? url.href : '';
     } catch (_) { return ''; }
   };
-  const clean = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   const groups = [], formGroups = [], signatures = new Set();
   let inForm = false;
   const currentPath = new URL(location.href).pathname;
@@ -38,11 +38,11 @@
       seen.add(url);
       links.push({title:name, url, selected:!!item.selected});
     });
-    if (!links.length || groups.length >= 30) return;
-    const signature = links.slice(0,5).map(item => item.url).join('|');
+    if (!links.length) return;
+    const signature = JSON.stringify([clean(title), links.map(item => item.url).sort()]);
     if (signatures.has(signature)) return;
     signatures.add(signature);
-    const group = {title:clean(title) || '筛选', links:links.slice(0,80)};
+    const group = {title:clean(title) || '筛选', links:links};
     groups.push(group);
     if (inForm) formGroups.push(group);
   };
@@ -79,11 +79,25 @@
       });
     }
     const fields = Array.from(form.querySelectorAll('select[name], input[name]'));
+    // Keep repeated parameters from the current URL; a form field replaces only its own name.
+    if (defaults.pathname === here.pathname && defaults.hostname === here.hostname) {
+      const keys = new Set();
+      here.searchParams.forEach((_, key) => keys.add(key));
+      keys.forEach(key => {
+        if (!new URL(formUrl).searchParams.has(key)) {
+          defaults.searchParams.delete(key);
+          here.searchParams.getAll(key).forEach(value => defaults.searchParams.append(key, value));
+        }
+      });
+    }
+    fields.filter(field => !field.disabled && field.name && field.type === 'hidden').forEach(field => {
+      if (!defaults.searchParams.has(field.name)) defaults.searchParams.append(field.name, field.value || '');
+    });
     fields.forEach(field => {
       if (!field.name || field.disabled) return;
       if (field.tagName === 'SELECT') {
         const select = field;
-        const options = Array.from(select.options || []);
+        const options = Array.from(select.options || []).filter(option => !option.disabled);
         const list = options.map(option => {
           const url = new URL(defaults.href);
           if (option.value) url.searchParams.set(select.name, option.value);
@@ -97,8 +111,19 @@
         if (list.length > 1) add(select.getAttribute('aria-label') ||
           select.closest('.field')?.querySelector('label')?.textContent ||
           select.name, list);
+      } else if (field.type === 'checkbox') {
+        const boxes = fields.filter(candidate => !candidate.disabled && candidate.type === 'checkbox' && candidate.name === field.name);
+        if (boxes[0] !== field) return;
+        add(field.name, boxes.map(box => {
+          const url = new URL(defaults.href);
+          url.searchParams.delete(box.name);
+          boxes.filter(other => other === box ? !box.checked : other.checked)
+            .forEach(other => url.searchParams.append(other.name, other.value || 'on'));
+          return {title:box.closest?.('label')?.textContent || box.labels?.[0]?.textContent || box.value,
+            url:url.href, selected:box.checked};
+        }));
       } else if (field.type === 'radio') {
-        const radios = fields.filter(candidate => candidate.type === 'radio' && candidate.name === field.name);
+        const radios = fields.filter(candidate => !candidate.disabled && candidate.type === 'radio' && candidate.name === field.name);
         if (radios[0] !== field) return;
         add(field.name, radios.map(radio => {
           const url = new URL(defaults.href);
@@ -124,38 +149,51 @@
       const match = js.match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/);
       return match ? allowed(match[1]) : '';
     };
-    const allGroups = Array.from(document.querySelectorAll('dt.tag-category'));
+    const allGroups = Array.from(new Set([
+      ...document.querySelectorAll('dt.tag-category'),
+      ...document.querySelectorAll('[data-cid].tag-category, .tag-category[data-cid]')
+    ]));
     allGroups.forEach(group => {
       const title = clean(group.querySelector('strong')?.textContent || group.getAttribute('data-cid') || '标签')
         .replace(/[:：]$/, '');
-      if (title === '收藏' || group.getAttribute('data-cid') === 'custom') return;
+      if (group.getAttribute('data-cid') === 'custom' || title === '收藏') return;
       const options = [], seen = new Set();
       const addOption = (label, targetUrl, selected) => {
         label = clean(label);
         if (!label || !targetUrl || !isFilterTarget(targetUrl)) return;
-        const key = label.toLowerCase();
+        const key = JSON.stringify([label, targetUrl]);
         if (seen.has(key)) return;
         seen.add(key);
         options.push({title:label, url:targetUrl, selected});
       };
       // Use the site's own URLs for toggling; do not infer category numbers.
-      group.querySelectorAll('a[href], a[onclick], div.tag, span.tag').forEach(node => {
+      const nodes = new Set();
+      const addNodes = root => root?.querySelectorAll?.('a[href], a[onclick], div.tag, span.tag, button[onclick], [data-href], [data-url]').forEach(node => nodes.add(node));
+      addNodes(group);
+      // Definition lists can place the options in one or several adjacent dd elements.
+      for (let sibling = group.nextElementSibling; sibling && sibling.tagName === 'DD'; sibling = sibling.nextElementSibling) addNodes(sibling);
+      nodes.forEach(node => {
         const label = clean(node.textContent || node.getAttribute('title'))
           .replace(/[×✕✖]\s*$/, '');
         const deleteButton = node.querySelector('button.delete');
         const selected = !!deleteButton || node.classList?.contains('is-info');
         const target = selected
-          ? onclickUrl(deleteButton) || onclickUrl(node)
-          : allowed(node.getAttribute('href')) || onclickUrl(node);
+          ? onclickUrl(deleteButton) || onclickUrl(node) || allowed(node.getAttribute('href'))
+          : allowed(node.getAttribute('href')) || allowed(node.getAttribute('data-href')) ||
+            allowed(node.getAttribute('data-url')) || onclickUrl(node);
         if (target) addOption(label, target, selected);
       });
-      if (options.length) tagGroups.push({title, links:options.slice(0,80)});
+      if (options.length) tagGroups.push({title, links:options});
     });
     // On /tags, never fall back to generic site navigation: generic links may
     // point to /actors despite being presented alongside Censored filters.
-    return JSON.stringify({url:location.href,
-      groups:tagGroups.concat(formGroups).slice(0,30)});
+    const unique = new Map();
+    tagGroups.concat(formGroups).forEach(group => {
+      const key = JSON.stringify([group.title, group.links.map(link => link.url).sort()]);
+      if (!unique.has(key)) unique.set(key, group);
+    });
+    return JSON.stringify({url:location.href, groups:Array.from(unique.values())});
   }
   // Site navigation belongs to extract_navigation.js, not filter controls.
-  return JSON.stringify({url:location.href, groups:groups.slice(0,30)});
+  return JSON.stringify({url:location.href, groups:groups});
 })();

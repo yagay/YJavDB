@@ -2,7 +2,7 @@ name: Android ARM64 Debug
 on:
   workflow_dispatch:
   push:
-    branches: [main, dev, 'feature/**']
+    branches: [main, test, dev, 'feature/**']
   pull_request:
     branches: [main]
 jobs:

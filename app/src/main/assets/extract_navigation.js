@@ -3,10 +3,10 @@
   const allowed = raw => {
     try {
       const u = new URL(raw, location.href);
-      return u.protocol === 'https:' && (u.hostname === 'javdb.com' || u.hostname.endsWith('.javdb.com')) ? u.href : '';
+      return raw && !/^\s*#/.test(raw) && !u.username && !u.password && u.protocol === 'https:' && (u.hostname === 'javdb.com' || u.hostname.endsWith('.javdb.com')) ? u.href : '';
     } catch (_) { return ''; }
   };
-  const links = [], seen = new Set();
+  const links = [], categories = [], seen = new Set(), categorySeen = new Set();
   const categoryNames = new Set([
     'censored', 'uncensored', 'western', '有码', '有碼', '无码', '無碼',
     '欧美', '歐美', 'fc2', 'anime', '最新', 'latest', 'newest'
@@ -22,13 +22,24 @@
     }
     return false;
   };
-  document.querySelectorAll('header a[href], nav a[href], .navbar a[href], .navbar-menu a[href]')
+  document.querySelectorAll('header a[href], nav a[href], .navbar a[href], .navbar-menu a[href], [role="navigation"] a[href]')
     .forEach(anchor => {
       const url = allowed(anchor.getAttribute('href'));
-      const title = (anchor.textContent || anchor.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-      if (!url || !title || seen.has(url) || url === location.href || routeNameMismatch(title, url)) return;
+      const title = (anchor.textContent || anchor.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      if (!url || !title) return;
+      if (routeNameMismatch(title, url)) {
+        const dest = new URL(url);
+        if (!/^\/(?:actors|makers|directors|series|publishers|video_codes|v|login|logout)(?:\/|$)/i.test(dest.pathname) &&
+            (dest.pathname === '/' || /^\/(?:tags|rankings|categories)(?:\/|$)/i.test(dest.pathname)) &&
+            !categorySeen.has(url)) {
+          categorySeen.add(url);
+          categories.push({title, url});
+        }
+        return;
+      }
+      if (seen.has(url) || url === location.href) return;
       seen.add(url);
       links.push({title, url});
     });
-  return JSON.stringify({url: location.href, links: links.slice(0, 40)});
+  return JSON.stringify({url: location.href, links, categories});
 })();

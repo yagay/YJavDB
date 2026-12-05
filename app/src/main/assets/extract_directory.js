@@ -42,5 +42,5 @@
     seen.add(url);
     found.push({title: label.slice(0, 100), url, cover});
   });
-  return JSON.stringify({url: location.href, items: found.slice(0, 100)});
+  return JSON.stringify({url: location.href, items: found});
 })();

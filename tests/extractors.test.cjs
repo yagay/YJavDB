@@ -353,3 +353,25 @@ assert.equal(navParsed.links[0].url,'https://javdb.com/actors');
 assert.equal(navParsed.links[1].title,'排行榜');
 assert.equal(navParsed.links.some(l=>l.title==='Censored'),false);
 console.log('PASS: site sections exclude Censored category and retain actors correctly');
+
+assert.equal(navParsed.categories.length,1);
+assert.equal(navParsed.categories[0].url,'https://javdb.com/tags?c10=1');
+const many = Array.from({length:125}, (_,i)=>({
+  textContent:'Option '+i, classList:{contains:()=>false}, querySelector:()=>null,
+  getAttribute:k=>k==='href'?'/tags?choice='+i:null
+}));
+const sibling = {tagName:'DD',querySelectorAll:()=>many,nextElementSibling:null};
+const largeGroup = {getAttribute:()=>null,querySelector:()=>({textContent:'Large'}),
+  querySelectorAll:()=>[],nextElementSibling:sibling};
+const large = run('extract_filters.js',{
+  querySelectorAll:s=>s==='dt.tag-category'?[largeGroup]:[]
+},'https://javdb.com/tags');
+assert.equal(large.groups[0].links.length,125);
+const groupList = Array.from({length:35},(_,i)=>({
+  ...largeGroup,querySelector:()=>({textContent:'Group '+i})
+}));
+const multi = run('extract_filters.js',{
+  querySelectorAll:s=>s==='dt.tag-category'?groupList:[]
+},'https://javdb.com/tags');
+assert.equal(multi.groups.length,35);
+console.log('PASS: separate navigation categories, sibling dd, 125 options and 35 groups');

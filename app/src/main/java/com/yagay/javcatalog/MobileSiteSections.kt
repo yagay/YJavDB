@@ -10,7 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +52,7 @@ internal fun MobilePortal(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val url = currentUrl.substringBefore('?').trimEnd('/')
-        val isTagsPage = url == "https://javdb.com/tags"
+        val isTagsPage = runCatching { java.net.URI(currentUrl).path.trimEnd('/') == "/tags" }.getOrDefault(false)
         if (isTagsPage) {
             Text("标签筛选", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
@@ -92,9 +92,9 @@ internal fun MobilePortal(
                 // The site's default tag category is Censored. Never derive this
                 // destination from unrelated navbar/actor links.
                 AssistChip(onClick = { onOpen("https://javdb.com/tags") },
-                    label = { Text("Censored") })
+                    label = { Text("清除条件") })
             }
-            if (url != "https://javdb.com/tags" && !rankingMode) {
+            if (!isTagsPage && !rankingMode) {
                 TextButton(onClick = { onOpen("https://javdb.com/tags") }) { Text("全部标签") }
             }
         }
@@ -103,27 +103,10 @@ internal fun MobilePortal(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
         }
-        filters?.groups?.forEach { group ->
-            if (group.links.isNotEmpty()) {
-                Column(Modifier.padding(top = 3.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(group.title, style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        group.links.forEach { option ->
-                            FilterChip(selected = option.selected,
-                                onClick = { onOpen(option.url) },
-                                label = { Text(option.title, maxLines = 1) })
-                        }
-                    }
-                }
-            }
-        }
+        CategoryFilterGroups(filters?.groups.orEmpty(), onOpen)
         if (!isTagsPage) navigation?.links?.filter(::isSiteSectionLink)?.filterNot { link ->
             mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
-        }?.take(18)?.takeIf { it.isNotEmpty() }?.let { links ->
+        }?.takeIf { it.isNotEmpty() }?.let { links ->
             Text("更多网页栏目", style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -162,6 +145,14 @@ internal fun NativeSiteMenu(
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable { onOpen(entry.url) })
                 }
+                val categoryEntries = navigation?.categories.orEmpty()
+                if (categoryEntries.isNotEmpty()) {
+                    item { Text("内容分类", style = MaterialTheme.typography.titleMedium) }
+                    items(categoryEntries, key = { "category:" + it.url }) { link ->
+                        ListItem(headlineContent = { Text(link.title) },
+                            modifier = Modifier.clickable { onOpen(link.url) })
+                    }
+                }
                 val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
                     mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
                 }.distinctBy { it.url }
@@ -175,6 +166,41 @@ internal fun NativeSiteMenu(
                             Text(link.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }, trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                             modifier = Modifier.clickable { onOpen(link.url) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    if (groups.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(value = query, onValueChange = { query = it },
+            label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        groups.forEachIndexed { index, group ->
+            val visible = group.links.filter { option ->
+                terms.all { (group.title + " " + option.title).contains(it, ignoreCase = true) }
+            }
+            if (visible.isNotEmpty()) {
+                val key = group.title + "#" + index
+                val open = expanded[key] ?: (query.isNotBlank() || group.links.any { it.selected })
+                TextButton(onClick = { expanded[key] = !open }, modifier = Modifier.fillMaxWidth()) {
+                    Text((if (open) "▾ " else "▸ ") + group.title + " (" + visible.size + ")",
+                        modifier = Modifier.weight(1f))
+                }
+                if (open) visible.chunked(2).forEach { options ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        options.forEach { option ->
+                            FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
+                                modifier = Modifier.weight(1f), label = { Text(option.title) })
+                        }
+                        if (options.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

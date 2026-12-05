@@ -59,7 +59,7 @@ private val light = lightColorScheme(primary = Color(0xFF4A8C2A), background = C
 private val dark = darkColorScheme(primary = Color(0xFF7CC24A), background = Color(0xFF121410))
 private fun valid(url: String): Boolean = try {
     val uri = URI(url)
-    uri.scheme == "https" && (uri.host == "javdb.com" || uri.host?.endsWith(".javdb.com") == true)
+    uri.scheme == "https" && uri.userInfo == null && (uri.host == "javdb.com" || uri.host?.endsWith(".javdb.com") == true)
 } catch (_: Exception) { false }
 
 private fun sameMoviePage(first: String, second: String): Boolean {
@@ -89,7 +89,10 @@ class CatalogActivity : ComponentActivity() {
         val directoryJs = assets.open("extract_directory.js").bufferedReader().use { it.readText() }
         val directory = mutableStateOf<SiteDirectory?>(null)
         val siteFilters = mutableStateOf<SiteFilters?>(null)
-        val navigation = mutableStateOf<SiteNavigation?>(null)
+        val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
+        val navigation = mutableStateOf<SiteNavigation?>(runCatching {
+            navPrefs.getString("sections_v1", null)?.let { SiteNavigation.parse(it) }
+        }.getOrNull())
         val movieList = mutableStateOf<MovieListing?>(null)
         val details = mutableStateOf<MovieDetails?>(null)
         val magnetList = mutableStateOf<List<Magnet>>(emptyList())
@@ -139,9 +142,12 @@ class CatalogActivity : ComponentActivity() {
                 if (request == generation && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SiteFilters.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
-                            siteFilters.value = it.copy(groups = it.groups.map { group ->
+                            val parsed = it.copy(groups = it.groups.map { group ->
                                 group.copy(links = group.links.filter { link -> valid(link.url) })
                             }.filter { group -> group.links.isNotEmpty() })
+                            if (parsed.groups.isNotEmpty() || siteFilters.value?.url != url)
+                                siteFilters.value = parsed
+                            android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}")
                         }
                     }
                 }
@@ -150,7 +156,12 @@ class CatalogActivity : ComponentActivity() {
                 if (request == generation && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SiteNavigation.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
-                            navigation.value = it.copy(links = it.links.filter { link -> valid(link.url) })
+                            val fresh = it.copy(links = it.links.filter { link -> valid(link.url) },
+                                categories = it.categories.filter { link -> valid(link.url) })
+                            if (fresh.links.isNotEmpty() || fresh.categories.isNotEmpty()) {
+                                navigation.value = navigation.value?.merge(fresh) ?: fresh
+                                navPrefs.edit().putString("sections_v1", navigation.value?.toJson()).apply()
+                            }
                         }
                     }
                 }
@@ -238,7 +249,6 @@ class CatalogActivity : ComponentActivity() {
                     pageStatus.value = "正在读取桌面网站..."
                     movieList.value = null
                     siteFilters.value = null
-                    navigation.value = null
                     scanInfo.value = ""
                     extras.value = null
                     directory.value = null
@@ -261,8 +271,8 @@ class CatalogActivity : ComponentActivity() {
                     val expectedGeneration = generation
                     // Desktop pages may hydrate lists, filters or details after onPageFinished.
                     listOf(650L, 1750L, 3500L).forEach { delay ->
-                        view?.postDelayed({
-                            if (expectedGeneration == generation && view.url == expectedUrl &&
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (!isDestroyed && !isFinishing && expectedGeneration == generation && browser.url == expectedUrl &&
                                 valid(expectedUrl.orEmpty())) parsePage()
                         }, delay)
                     }
@@ -323,7 +333,7 @@ class CatalogActivity : ComponentActivity() {
                     if (!valid(url)) return
                     selected = null
                     showFilters = false
-                    val route = Uri.parse(url).path.orEmpty()
+                    val route = Uri.parse(url).path.orEmpty().trimEnd('/')
                     tab = when {
                         route.startsWith("/rankings") -> PageTab.RANK
                         route == "/" || route.isBlank() -> PageTab.HOME
@@ -342,7 +352,12 @@ class CatalogActivity : ComponentActivity() {
                     if (target.path?.startsWith("/actors") == true ||
                         target.path?.startsWith("/makers") == true ||
                         target.path?.startsWith("/directors") == true) return
+                    val keepChooser = tab == PageTab.LIST && showDirectory &&
+                        target.path?.trimEnd('/') == "/tags"
+                    val keepSheet = showFilters
                     openCategory(url)
+                    if (keepChooser) showDirectory = true
+                    if (keepSheet) showFilters = true
                 }
                 fun openMovie(card: MovieCard) {
                     if (!valid(card.url)) return
@@ -542,6 +557,11 @@ class CatalogActivity : ComponentActivity() {
                                                         else if (!isTags) openCategory(link)
                                                     },
                                                     onFilters = { showFilters = true })
+                                                Button(onClick = { showDirectory = false },
+                                                    enabled = !loading.value && siteFilters.value?.url == currentUrl.value,
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                                                    Text("查看筛选结果")
+                                                }
                                             }
                                         }
                                     } else {
@@ -554,13 +574,10 @@ class CatalogActivity : ComponentActivity() {
                                                 showDirectory = false
                                                 openSite(SITE)
                                             }, label = { Text("最新") })
-                                            AssistChip(onClick = {
-                                                // The default homepage feed is Censored;
-                                                // do not follow a mislabeled /actors link.
-                                                tab = PageTab.HOME
-                                                showDirectory = false
-                                                openSite(SITE)
-                                            }, label = { Text("Censored") })
+                                            navigation.value?.categories.orEmpty().forEach { category ->
+                                                AssistChip(onClick = { openCategory(category.url) },
+                                                    label = { Text(category.title) })
+                                            }
                                             AssistChip(onClick = { openCategory(SITE + "tags") }, label = { Text("分类") })
                                             AssistChip(onClick = { openCategory(SITE + "actors") }, label = { Text("演员") })
                                             AssistChip(onClick = { openCategory(SITE + "rankings") }, label = { Text("排行") })
@@ -578,7 +595,7 @@ class CatalogActivity : ComponentActivity() {
                                                 title in setOf("censored", "uncensored", "western",
                                                     "有码", "有碼", "无码", "無碼", "欧美", "歐美") &&
                                                     path.startsWith("/actors")
-                                            }?.take(12)?.forEach { link ->
+                                            }?.forEach { link ->
                                                 AssistChip(onClick = {
                                                     val label = link.title.trim().lowercase()
                                                     if (label in setOf("最新", "latest", "newest")) {
@@ -603,7 +620,7 @@ class CatalogActivity : ComponentActivity() {
                                                 .flatMap { it.links }
                                                 .filter { it.selected }
                                                 .distinctBy { it.url }
-                                                .take(8).forEach { item ->
+                                                .forEach { item ->
                                                     FilterChip(selected = true,
                                                         onClick = { openFilter(item.url) },
                                                         label = { Text(item.title, maxLines = 1) })
@@ -731,21 +748,8 @@ class CatalogActivity : ComponentActivity() {
                                 Text("当前网页没有检测到分类控件。可打开网站分类页后返回，或使用网页模式。",
                                     modifier = Modifier.padding(vertical = 12.dp))
                             }
-                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                items(groups, key = { it.title + it.links.firstOrNull()?.url.orEmpty() }) { group ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(group.title, style = MaterialTheme.typography.titleMedium)
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            group.links.forEach { option ->
-                                                FilterChip(
-                                                    selected = option.selected,
-                                                    onClick = { openFilter(option.url) },
-                                                    label = { Text(option.title, maxLines = 1) })
-                                            }
-                                        }
-                                    }
-                                }
+                            LazyColumn(Modifier.weight(1f)) {
+                                item { CategoryFilterGroups(groups, ::openFilter) }
                             }
                             Button(onClick = {
                                 showFilters = false

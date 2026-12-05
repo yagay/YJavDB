@@ -17,20 +17,46 @@ internal fun isSiteSectionLink(link: SiteLink): Boolean {
         title !in setOf("演员", "演員", "女优", "女優", "actors", "actresses", "stars")) return false
     return true
 }
-data class SiteNavigation(val url: String, val links: List<SiteLink>) {
+data class SiteNavigation(val url: String, val links: List<SiteLink>, val categories: List<SiteLink> = emptyList()) {
+    fun merge(other: SiteNavigation): SiteNavigation = other.copy(
+        links = (other.links + links).distinctBy { it.url },
+        categories = (other.categories + categories).distinctBy { it.url }
+    )
+    fun toJson(): String = JSONObject().apply {
+        put("url", url)
+        fun encode(items: List<SiteLink>) = org.json.JSONArray().apply {
+            items.forEach { put(JSONObject().put("title", it.title).put("url", it.url)) }
+        }
+        put("links", encode(links))
+        put("categories", encode(categories))
+    }.toString()
     companion object {
         fun parse(raw: String): SiteNavigation {
             val json = JSONObject(raw)
-            val array = json.optJSONArray("links")
-            val links = buildList {
-                if (array != null) for (i in 0 until minOf(array.length(), 40)) {
+            fun read(key: String): List<SiteLink> {
+            val array = json.optJSONArray(key)
+            return buildList {
+                if (array != null) for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
-                    val title = item.optString("title").trim().take(60)
+                    val title = item.optString("title").trim()
                     val url = item.optString("url")
-                    if (title.isNotEmpty() && url.isNotEmpty()) add(SiteLink(title, url))
+                    if (title.isNotEmpty() && validNavigationUrl(url)) add(SiteLink(title, url))
                 }
             }
-            return SiteNavigation(json.optString("url"), links.filter(::isSiteSectionLink).distinctBy { it.url })
+            }
+            val links = read("links")
+            val categories = read("categories").filter { link ->
+                val path = java.net.URI(link.url).path.orEmpty()
+                path == "/" || path.matches(Regex("/(tags|rankings|categories)(/.*)?"))
+            }
+            return SiteNavigation(json.optString("url"), links.filter(::isSiteSectionLink).distinctBy { it.url },
+                categories.distinctBy { it.url })
         }
     }
 }
+
+private fun validNavigationUrl(url: String): Boolean = runCatching {
+    val uri = java.net.URI(url)
+    val host = uri.host.orEmpty()
+    uri.scheme == "https" && uri.userInfo == null && (host == "javdb.com" || host.endsWith(".javdb.com"))
+}.getOrDefault(false)

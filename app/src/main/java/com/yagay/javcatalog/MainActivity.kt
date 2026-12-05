@@ -277,10 +277,10 @@ class MainActivity : Activity() {
         val navData = siteNavigation
         if (navData != null && navData.links.isNotEmpty()) {
             // Two-column category grid avoids full-width buttons consuming the whole screen.
-            navData.links.take(20).chunked(2).forEach { pair ->
+            navData.links.chunked(2).forEach { pair ->
                 val categoryRow = row()
                 pair.forEach { link ->
-                    addWeighted(categoryRow, button(link.title.take(20)) {
+                    addWeighted(categoryRow, button(link.title) {
                         if (isSite(link.url)) { showTab("browser"); web.loadUrl(link.url) }
                     })
                 }
