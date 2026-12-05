@@ -103,7 +103,8 @@ internal fun MobilePortal(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
         }
-        CategoryFilterGroups(filters?.groups.orEmpty(), onOpen)
+        val pageGroups = filters?.groups.orEmpty()
+        CategoryFilterGroups(pageGroups, onOpen)
         if (!isTagsPage) navigation?.links?.filter(::isSiteSectionLink)?.filterNot { link ->
             mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
         }?.takeIf { it.isNotEmpty() }?.let { links ->
@@ -146,27 +147,78 @@ internal fun NativeSiteMenu(
                         modifier = Modifier.clickable { onOpen(entry.url) })
                 }
                 val categoryEntries = navigation?.categories.orEmpty()
-                if (categoryEntries.isNotEmpty()) {
-                    item { Text("内容分类", style = MaterialTheme.typography.titleMedium) }
-                    items(categoryEntries, key = { "category:" + it.url }) { link ->
-                        ListItem(headlineContent = { Text(link.title) },
-                            modifier = Modifier.clickable { onOpen(link.url) })
-                    }
-                }
                 val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
-                    mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
-                }.distinctBy { it.url }
-                if (dynamic.isNotEmpty()) {
-                    item {
-                        Text("网站其他栏目", style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+                    link.path.isEmpty() && mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
+                }
+                val sections = (categoryEntries.map { "内容分类" to it } + dynamic.map { "网站其他栏目" to it })
+                    .groupBy { listOf(it.first) + it.second.path }
+                    .map { (path, entries) ->
+                        FilterGroup(path.last(), entries.map { (_, link) ->
+                            FilterLink(link.title, link.url, false)
+                        }, path)
                     }
-                    items(dynamic, key = { it.url }) { link ->
-                        ListItem(headlineContent = {
-                            Text(link.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }, trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                            modifier = Modifier.clickable { onOpen(link.url) })
+                if (sections.isNotEmpty()) item { CategoryFilterGroups(sections, onOpen) }
+            }
+        }
+    }
+}
+
+private class FilterTreeNode(val title: String) {
+    val children = linkedMapOf<String, FilterTreeNode>()
+    val links = linkedMapOf<Pair<String, String>, FilterLink>()
+}
+
+private fun filterTree(groups: List<FilterGroup>, query: String): FilterTreeNode {
+    val root = FilterTreeNode("")
+    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    groups.forEach { group ->
+        val path = group.path.ifEmpty { listOf(group.title) }
+        val visible = group.links.filter { option ->
+            terms.all { (path.joinToString(" ") + " " + option.title).contains(it, ignoreCase = true) }
+        }
+        if (visible.isNotEmpty()) {
+            var node = root
+            path.forEach { title -> node = node.children.getOrPut(title) { FilterTreeNode(title) } }
+            visible.forEach { option -> node.links[option.title to option.url] = option }
+        }
+    }
+    return root
+}
+
+private fun FilterTreeNode.optionCount(): Int =
+    links.size + children.values.sumOf { it.optionCount() }
+
+private fun FilterTreeNode.hasSelected(): Boolean =
+    links.values.any { it.selected } || children.values.any { it.hasSelected() }
+
+@Composable
+private fun FilterTreeBranch(
+    node: FilterTreeNode,
+    path: List<String>,
+    searching: Boolean,
+    expanded: MutableMap<List<String>, Boolean>,
+    onOpen: (String) -> Unit
+) {
+    val open = if (searching) expanded[path] != false else expanded[path] ?: node.hasSelected()
+    TextButton(onClick = { expanded[path] = !open }, modifier = Modifier.fillMaxWidth()) {
+        Text((if (open) "▾ " else "▸ ") + node.title + " (" + node.optionCount() + ")",
+            modifier = Modifier.weight(1f))
+    }
+    if (open) {
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            node.children.values.forEach { child ->
+                key(child.title) {
+                    FilterTreeBranch(child, path + child.title, searching, expanded, onOpen)
+                }
+            }
+            node.links.values.toList().chunked(2).forEach { options ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    options.forEach { option ->
+                        FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
+                            modifier = Modifier.weight(1f), label = { Text(option.title) })
                     }
+                    if (options.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -176,33 +228,19 @@ internal fun NativeSiteMenu(
 @Composable
 internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val expanded = remember { mutableStateMapOf<List<String>, Boolean>() }
+    val searchExpanded = remember(query) { mutableStateMapOf<List<String>, Boolean>() }
     if (groups.isEmpty()) return
+    val tree = remember(groups, query) { filterTree(groups, query) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(value = query, onValueChange = { query = it },
             label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        groups.forEachIndexed { index, group ->
-            val visible = group.links.filter { option ->
-                terms.all { (group.title + " " + option.title).contains(it, ignoreCase = true) }
-            }
-            if (visible.isNotEmpty()) {
-                val key = group.title + "#" + index
-                val open = expanded[key] ?: (query.isNotBlank() || group.links.any { it.selected })
-                TextButton(onClick = { expanded[key] = !open }, modifier = Modifier.fillMaxWidth()) {
-                    Text((if (open) "▾ " else "▸ ") + group.title + " (" + visible.size + ")",
-                        modifier = Modifier.weight(1f))
-                }
-                if (open) visible.chunked(2).forEach { options ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        options.forEach { option ->
-                            FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
-                                modifier = Modifier.weight(1f), label = { Text(option.title) })
-                        }
-                        if (options.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
+        if (tree.children.isEmpty()) Text("没有匹配的分类")
+        tree.children.values.forEach { node ->
+            key(node.title) {
+                FilterTreeBranch(node, listOf(node.title), query.isNotBlank(),
+                    if (query.isNotBlank()) searchExpanded else expanded, onOpen)
             }
         }
     }

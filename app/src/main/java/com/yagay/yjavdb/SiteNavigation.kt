@@ -2,7 +2,7 @@ package com.yagay.yjavdb
 
 import org.json.JSONObject
 
-data class SiteLink(val title: String, val url: String)
+data class SiteLink(val title: String, val url: String, val path: List<String> = emptyList())
 
 /** Site sections only; never render content categories as main navigation. */
 internal fun isSiteSectionLink(link: SiteLink): Boolean {
@@ -19,13 +19,13 @@ internal fun isSiteSectionLink(link: SiteLink): Boolean {
 }
 data class SiteNavigation(val url: String, val links: List<SiteLink>, val categories: List<SiteLink> = emptyList()) {
     fun merge(other: SiteNavigation): SiteNavigation = other.copy(
-        links = (other.links + links).distinctBy { it.url },
-        categories = (other.categories + categories).distinctBy { it.url }
+        links = (other.links + links).distinctBy { Triple(it.path, it.title, it.url) },
+        categories = (other.categories + categories).distinctBy { Triple(it.path, it.title, it.url) }
     )
     fun toJson(): String = JSONObject().apply {
         put("url", url)
         fun encode(items: List<SiteLink>) = org.json.JSONArray().apply {
-            items.forEach { put(JSONObject().put("title", it.title).put("url", it.url)) }
+            items.forEach { put(JSONObject().put("title", it.title).put("url", it.url).put("path", org.json.JSONArray(it.path))) }
         }
         put("links", encode(links))
         put("categories", encode(categories))
@@ -40,7 +40,14 @@ data class SiteNavigation(val url: String, val links: List<SiteLink>, val catego
                     val item = array.optJSONObject(i) ?: continue
                     val title = item.optString("title").trim()
                     val url = item.optString("url")
-                    if (title.isNotEmpty() && validNavigationUrl(url)) add(SiteLink(title, url))
+                    val parents = item.optJSONArray("path")
+                    val path = buildList {
+                        if (parents != null) for (j in 0 until parents.length()) {
+                            val name = parents.optString(j).trim()
+                            if (name.isNotBlank()) add(name)
+                        }
+                    }
+                    if (title.isNotEmpty() && validNavigationUrl(url)) add(SiteLink(title, url, path))
                 }
             }
             }
@@ -49,8 +56,8 @@ data class SiteNavigation(val url: String, val links: List<SiteLink>, val catego
                 val path = java.net.URI(link.url).path.orEmpty()
                 path == "/" || path.matches(Regex("/(tags|rankings|categories)(/.*)?"))
             }
-            return SiteNavigation(json.optString("url"), links.filter(::isSiteSectionLink).distinctBy { it.url },
-                categories.distinctBy { it.url })
+            return SiteNavigation(json.optString("url"), links.filter(::isSiteSectionLink).distinctBy { Triple(it.path, it.title, it.url) },
+                categories.distinctBy { Triple(it.path, it.title, it.url) })
         }
     }
 }

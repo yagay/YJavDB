@@ -103,7 +103,7 @@ class CatalogActivity : ComponentActivity() {
         val siteFilters = mutableStateOf<SiteFilters?>(null)
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val navigation = mutableStateOf<SiteNavigation?>(runCatching {
-            navPrefs.getString("sections_v1", null)?.let { SiteNavigation.parse(it) }
+            navPrefs.getString("sections_v2", null)?.let { SiteNavigation.parse(it) }
         }.getOrNull())
         val movieList = mutableStateOf<MovieListing?>(null)
         val details = mutableStateOf<MovieDetails?>(null)
@@ -158,7 +158,7 @@ class CatalogActivity : ComponentActivity() {
                             }.filter { group -> group.links.isNotEmpty() })
                             if (parsed.groups.isNotEmpty() || siteFilters.value?.url != url)
                                 siteFilters.value = parsed
-                            android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}")
+                            android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}, depth=${parsed.groups.maxOfOrNull { it.path.size } ?: 0}")
                         }
                     }
                 }
@@ -171,7 +171,7 @@ class CatalogActivity : ComponentActivity() {
                                 categories = it.categories.filter { link -> valid(link.url) })
                             if (fresh.links.isNotEmpty() || fresh.categories.isNotEmpty()) {
                                 navigation.value = navigation.value?.merge(fresh) ?: fresh
-                                navPrefs.edit().putString("sections_v1", navigation.value?.toJson()).apply()
+                                navPrefs.edit().putString("sections_v2", navigation.value?.toJson()).apply()
                             }
                         }
                     }
@@ -642,7 +642,7 @@ class CatalogActivity : ComponentActivity() {
                                                 showDirectory = false
                                                 openSite(SITE)
                                             }, label = { Text("最新") })
-                                            navigation.value?.categories.orEmpty().forEach { category ->
+                                            navigation.value?.categories.orEmpty().filter { it.path.isEmpty() }.distinctBy { it.url }.forEach { category ->
                                                 AssistChip(onClick = { openCategory(category.url) },
                                                     label = { Text(category.title) })
                                             }
@@ -657,7 +657,7 @@ class CatalogActivity : ComponentActivity() {
                                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                                                 .padding(horizontal = 8.dp),
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            navigation.value?.links?.filterNot { link ->
+                                            navigation.value?.links?.filter { it.path.isEmpty() }?.distinctBy { it.url }?.filterNot { link ->
                                                 val title = link.title.trim().lowercase()
                                                 val path = Uri.parse(link.url).path.orEmpty()
                                                 title in setOf("censored", "uncensored", "western",
@@ -787,7 +787,7 @@ class CatalogActivity : ComponentActivity() {
                                         ListItem(headlineContent = { Text("清除分类缓存") },
                                             modifier = Modifier.clickable {
                                                 navigation.value = null
-                                                navPrefs.edit().remove("sections_v1").apply()
+                                                navPrefs.edit().remove("sections_v1").remove("sections_v2").apply()
                                                 browser.reload()
                                             })
                                     }

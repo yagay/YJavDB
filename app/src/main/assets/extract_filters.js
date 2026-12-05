@@ -8,6 +8,25 @@
     } catch (_) { return ''; }
   };
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+  // Preserve actual group headings from the DOM rather than inventing levels.
+  const groupSelector = '.filter-panel,.filter-group,.filter-section,.filters,.filter,.tag-list,.tag-group,.tag-category,.category-group,.category-section,fieldset,details,[data-category-group],[data-filter-group]';
+  const directHeading = el => {
+    const named = clean(el?.getAttribute?.('aria-label') || el?.getAttribute?.('data-title') || el?.getAttribute?.('data-label'));
+    if (named) return named;
+    const children = Array.from(el?.children || []);
+    const heading = children.find(child => child.matches?.('h1,h2,h3,h4,h5,h6,legend,summary,.title,.label,.heading,.group-title,.category-title,strong'));
+    return clean(heading?.textContent).replace(/[:：]$/, '');
+  };
+  const ancestorPath = (el, ownTitle) => {
+    const path = [];
+    for (let parent = el?.parentElement; parent; parent = parent.parentElement) {
+      if (!parent.matches?.(groupSelector)) continue;
+      const title = directHeading(parent);
+      if (title && title !== ownTitle && path[0] !== title) path.unshift(title);
+    }
+    if (ownTitle) path.push(ownTitle);
+    return path;
+  };
   const groups = [], formGroups = [], signatures = new Set();
   let inForm = false;
   const currentPath = new URL(location.href).pathname;
@@ -29,7 +48,7 @@
     node.getAttribute?.('aria-selected') === 'true' ||
     node.closest?.('.is-active, .selected, .active')
   );
-  const add = (title, list) => {
+  const add = (title, list, path = [clean(title) || '筛选']) => {
     const links = [], seen = new Set();
     list.forEach(item => {
       const url = allowed(item.url);
@@ -39,29 +58,34 @@
       links.push({title:name, url, selected:!!item.selected});
     });
     if (!links.length) return;
-    const signature = JSON.stringify([clean(title), links.map(item => item.url).sort()]);
+    const signature = JSON.stringify([path, links.map(item => item.url).sort()]);
     if (signatures.has(signature)) return;
     signatures.add(signature);
-    const group = {title:clean(title) || '筛选', links:links};
+    const group = {title:clean(title) || '筛选', path, links};
     groups.push(group);
     if (inForm) formGroups.push(group);
   };
   const anchors = root => Array.from(root.querySelectorAll('a[href]')).map(a => ({
     title: a.textContent || a.title || a.getAttribute('aria-label'),
-    url: a.getAttribute('href'), selected: active(a)
+    url: a.getAttribute('href'), selected: active(a), owner: a.closest?.(groupSelector)
   }));
   const containers = [
     '.filter-panel', '.filter-group', '.filter-section', '.filters', '.filter',
     '.tag-list', '.sort-options', '.sort', '.ranking-tabs',
     '.movie-list-filter', '.movie-filter', '.filter-buttons', '.sort-list',
     '.movie-list-header', '.filter-box', '.filter-options',
-    '.buttons.has-addons', '.dropdown-content', '.tabs.is-toggle'
+    '.buttons.has-addons', '.dropdown-content', '.tabs.is-toggle',
+    '.tag-group', '.category-group', '.category-section', 'fieldset', 'details', '[data-category-group]', '[data-filter-group]'
   ].join(',');
   document.querySelectorAll(containers).forEach(el => {
     if (el.closest('.movie-list .item, .movie-box, .video-item, header, nav, .navbar, footer')) return;
     const header = el.querySelector('h2, h3, h4, .title, .label, strong')?.textContent ||
       el.getAttribute('aria-label') || el.className?.toString().split(' ')[0];
-    add(header, anchors(el));
+    const title = directHeading(el) || clean(header);
+    // An ancestor must not duplicate links that belong to a nested group.
+    const local = anchors(el).filter(item => !item.owner || item.owner === el ||
+      !el.contains?.(item.owner));
+    add(title, local, ancestorPath(el, title || '筛选'));
   });
   // Desktop JavDB filters may be GET forms with <select>/<option> or radio inputs.
   // Derive URLs from the form's actual action and field names; never guess an API.
@@ -108,9 +132,20 @@
             selected: option.selected
           };
         });
-        if (list.length > 1) add(select.getAttribute('aria-label') ||
-          select.closest('.field')?.querySelector('label')?.textContent ||
-          select.name, list);
+        const title = clean(select.getAttribute('aria-label') ||
+          select.closest('.field')?.querySelector('label')?.textContent || select.name);
+        const grouped = new Map();
+        options.forEach((option, index) => {
+          const parent = option.parentElement;
+          const label = parent?.tagName === 'OPTGROUP' ? clean(parent.label || parent.getAttribute?.('label')) : '';
+          if (!grouped.has(label)) grouped.set(label, []);
+          grouped.get(label).push(list[index]);
+        });
+        if (list.length > 1) grouped.forEach((entries, label) => {
+          const path = ancestorPath(select, title);
+          if (label) path.push(label);
+          add(label || title, entries, path);
+        });
       } else if (field.type === 'checkbox') {
         const boxes = fields.filter(candidate => !candidate.disabled && candidate.type === 'checkbox' && candidate.name === field.name);
         if (boxes[0] !== field) return;
@@ -183,13 +218,13 @@
             allowed(node.getAttribute('data-url')) || onclickUrl(node);
         if (target) addOption(label, target, selected);
       });
-      if (options.length) tagGroups.push({title, links:options});
+      if (options.length) tagGroups.push({title, path:ancestorPath(group, title), links:options});
     });
     // On /tags, never fall back to generic site navigation: generic links may
     // point to /actors despite being presented alongside Censored filters.
     const unique = new Map();
     tagGroups.concat(formGroups).forEach(group => {
-      const key = JSON.stringify([group.title, group.links.map(link => link.url).sort()]);
+      const key = JSON.stringify([group.path || [group.title], group.links.map(link => link.url).sort()]);
       if (!unique.has(key)) unique.set(key, group);
     });
     return JSON.stringify({url:location.href, groups:Array.from(unique.values())});

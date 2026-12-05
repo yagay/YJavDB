@@ -3,7 +3,7 @@ package com.yagay.yjavdb
 import org.json.JSONObject
 
 data class FilterLink(val title: String, val url: String, val selected: Boolean)
-data class FilterGroup(val title: String, val links: List<FilterLink>)
+data class FilterGroup(val title: String, val links: List<FilterLink>, val path: List<String> = listOf(title))
 data class SiteFilters(val url: String, val groups: List<FilterGroup>) {
     companion object {
         fun parse(raw: String): SiteFilters {
@@ -22,9 +22,17 @@ data class SiteFilters(val url: String, val groups: List<FilterGroup>) {
                                 add(FilterLink(title, url, item.optBoolean("selected")))
                             }
                         }
-                    }.distinctBy { it.url }
+                    }.distinctBy { it.title to it.url }
                     if (options.isNotEmpty()) {
-                        add(FilterGroup(group.optString("title").ifBlank { "分类" }, options))
+                        val title = group.optString("title").ifBlank { "分类" }
+                        val array = group.optJSONArray("path")
+                        val path = buildList {
+                            if (array != null) for (index in 0 until array.length()) {
+                                val label = array.optString(index).trim()
+                                if (label.isNotBlank()) add(label)
+                            }
+                        }.ifEmpty { listOf(title) }
+                        add(FilterGroup(title, options, path))
                     }
                 }
             })

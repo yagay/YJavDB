@@ -6,6 +6,19 @@
       return raw && !/^\s*#/.test(raw) && !u.username && !u.password && u.protocol === 'https:' && (u.hostname === 'javdb.com' || u.hostname.endsWith('.javdb.com')) ? u.href : '';
     } catch (_) { return ''; }
   };
+  const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+  const groupSelector = 'li,.dropdown,.navbar-item,.menu-item,.submenu,.nav-group,.category-group,details,[data-category-group],[data-menu-group]';
+  const parentPath = anchor => {
+    const path = [];
+    for (let el = anchor.parentElement; el; el = el.parentElement) {
+      if (!el.matches?.(groupSelector)) continue;
+      const children = Array.from(el.children || []);
+      const heading = children.find(c => c !== anchor && c.matches?.('a,button,summary,.dropdown-trigger,.navbar-link,.menu-label,.group-title,.category-title,h2,h3,h4'));
+      const title = clean(el.getAttribute?.('aria-label') || el.getAttribute?.('data-title') || heading?.textContent);
+      if (title && title !== clean(anchor.textContent) && path[0] !== title) path.unshift(title);
+    }
+    return path;
+  };
   const links = [], categories = [], seen = new Set(), categorySeen = new Set();
   const categoryNames = new Set([
     'censored', 'uncensored', 'western', '有码', '有碼', '无码', '無碼',
@@ -27,19 +40,21 @@
       const url = allowed(anchor.getAttribute('href'));
       const title = (anchor.textContent || anchor.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
       if (!url || !title) return;
+      const path = parentPath(anchor);
+      const key = JSON.stringify([path, title, url]);
       if (routeNameMismatch(title, url)) {
         const dest = new URL(url);
         if (!/^\/(?:actors|makers|directors|series|publishers|video_codes|v|login|logout)(?:\/|$)/i.test(dest.pathname) &&
             (dest.pathname === '/' || /^\/(?:tags|rankings|categories)(?:\/|$)/i.test(dest.pathname)) &&
-            !categorySeen.has(url)) {
-          categorySeen.add(url);
-          categories.push({title, url});
+            !categorySeen.has(key)) {
+          categorySeen.add(key);
+          categories.push({title, url, path});
         }
         return;
       }
-      if (seen.has(url) || url === location.href) return;
-      seen.add(url);
-      links.push({title, url});
+      if (seen.has(key) || url === location.href) return;
+      seen.add(key);
+      links.push({title, url, path});
     });
   return JSON.stringify({url: location.href, links, categories});
 })();

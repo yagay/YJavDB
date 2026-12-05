@@ -375,3 +375,33 @@ const multi = run('extract_filters.js',{
 },'https://javdb.com/tags');
 assert.equal(multi.groups.length,35);
 console.log('PASS: separate navigation categories, sibling dd, 125 options and 35 groups');
+
+
+// A nested definition-list group and a grouped select must retain all levels.
+const parentNode = (name, parentElement = null) => ({
+  parentElement, matches:()=>true, getAttribute:key=>key==='aria-label'?name:null,
+  children:[]
+});
+const topLevel = parentNode('Parent');
+const midLevel = parentNode('Child', topLevel);
+const nestedGroup = {...largeGroup, parentElement:midLevel, querySelector:()=>({textContent:'Grandchild'})};
+const nestedResult = run('extract_filters.js', {
+  querySelectorAll:selector=>selector==='dt.tag-category'?[nestedGroup]:[]
+}, 'https://javdb.com/tags');
+assert.deepEqual(nestedResult.groups[0].path,['Parent','Child','Grandchild']);
+assert.equal(nestedResult.groups[0].links.length,125);
+const selectGroup = {tagName:'OPTGROUP',label:'Subgroup'};
+const groupedSelect = {...formSelect, parentElement:topLevel,
+ options:formSelect.options.map(option=>({...option,parentElement:selectGroup}))};
+const groupedResult = run('extract_filters.js',{
+ querySelectorAll:selector=>selector==='form'?[{...form,querySelectorAll:()=>[groupedSelect]}]:[]
+},'https://javdb.com/tags');
+assert.deepEqual(groupedResult.groups[0].path,['Parent','排序','Subgroup']);
+console.log('PASS: nested group and optgroup preserve category hierarchy');
+
+const nestedMenuAnchor = {...menuAnchors[3], parentElement:midLevel};
+const nestedMenu = run('extract_navigation.js',{
+ querySelectorAll:()=>[nestedMenuAnchor]
+}, 'https://javdb.com/');
+assert.deepEqual(nestedMenu.links[0].path,['Parent','Child']);
+console.log('PASS: nested navigation retains parent path');
