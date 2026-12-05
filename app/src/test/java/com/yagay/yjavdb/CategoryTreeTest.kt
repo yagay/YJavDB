@@ -10,6 +10,9 @@ class CategoryTreeTest {
         assertEquals(listOf("A", "X"), tree.map { it.title })
         assertEquals(listOf("A"), tree[0].entries.single())
         assertEquals("D", tree[0].children[0].children[0].children[0].title)
+        assertEquals(paths.first(), tree[0].children[0].children[0].children[0].entries.single())
+        assertTrue(tree[0].children[0].entries.isEmpty())
+        assertTrue(tree[1].entries.isEmpty())
         assertNotEquals(tree[0].children[0].id, tree[1].children[0].id)
     }
 

@@ -13,9 +13,9 @@ internal data class CategoryNode<T>(
 
 internal fun <T> categoryTree(entries: List<T>, pathOf: (T) -> List<String>): List<CategoryNode<T>> {
     class MutableNode(val path: List<String>) {
-        val entries = mutableListOf<T>()
+        val nodeEntries = mutableListOf<T>()
         val children = linkedMapOf<String, MutableNode>()
-        fun freeze(): CategoryNode<T> = CategoryNode(path, entries.toList(), children.values.map { it.freeze() })
+        fun freeze(): CategoryNode<T> = CategoryNode(path, nodeEntries.toList(), children.values.map { it.freeze() })
     }
     val root = MutableNode(emptyList())
     entries.forEach { entry ->
@@ -26,7 +26,7 @@ internal fun <T> categoryTree(entries: List<T>, pathOf: (T) -> List<String>): Li
                 val parent = node
                 node = parent.children.getOrPut(label) { MutableNode(parent.path + label) }
             }
-            node.entries.add(entry)
+            node.nodeEntries.add(entry)
         }
     }
     return root.children.values.map { it.freeze() }
