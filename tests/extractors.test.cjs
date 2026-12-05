@@ -21,6 +21,14 @@ assert.equal(magnets[0].size,'1.5 GiB');
 assert.equal(magnets[0].uri,uri);
 const wrong=run('extract_magnets.js',{querySelectorAll:()=>[elem({href:'javascript:alert(1)'})]});
 assert.equal(wrong.length,0);
+const ed2k=elem({href:'ed2k://file/LTX'},'LTX');
+const mixedMagnet=elem({href:uri},'ordinary magnet');
+mixedMagnet.closest=()=>({innerText:'ordinary magnet LTX',querySelectorAll:()=>[mixedMagnet,ed2k]});
+const mixedLinks=run('extract_magnets.js',{querySelectorAll:()=>[mixedMagnet,ed2k]});
+assert.equal(mixedLinks.length,1);
+assert.equal(mixedLinks[0].label,'ordinary magnet');
+const clipboardMagnet=run('extract_magnets.js',{querySelectorAll:()=>[elem({href:'#','data-magnet':uri})]});
+assert.equal(clipboardMagnet.length,1);
 const nav=run('extract_navigation.js',{
  querySelectorAll:()=>[
    {getAttribute:k=>k==='href'?'/actors':'',textContent:'演员'},
@@ -388,7 +396,7 @@ const nestedGroup = {...largeGroup, parentElement:midLevel, querySelector:()=>({
 const nestedResult = run('extract_filters.js', {
   querySelectorAll:selector=>selector==='dt.tag-category'?[nestedGroup]:[]
 }, 'https://javdb.com/tags');
-assert.deepEqual(nestedResult.groups[0].path,['Grandchild']);
+assert.deepEqual(nestedResult.groups[0].path,['Parent','Child','Grandchild']);
 assert.equal(nestedResult.groups[0].id,'tag:Grandchild');
 assert.equal(nestedResult.groups[0].links.length,125);
 const selectGroup = {tagName:'OPTGROUP',label:'Subgroup'};
@@ -397,9 +405,9 @@ const groupedSelect = {...formSelect, parentElement:topLevel,
 const groupedResult = run('extract_filters.js',{
  querySelectorAll:selector=>selector==='form'?[{...form,querySelectorAll:()=>[groupedSelect]}]:[]
 },'https://javdb.com/tags');
-assert.deepEqual(groupedResult.groups[0].path,['排序','Subgroup']);
+assert.deepEqual(groupedResult.groups[0].path,['Parent','排序','Subgroup']);
 assert.equal(groupedResult.groups[0].role,'SORT');
-console.log('PASS: DOM wrappers do not become business categories; explicit optgroup stays grouped');
+console.log('PASS: named DOM ancestors and explicit optgroup retain hierarchy');
 
 const nestedMenuAnchor = {...menuAnchors[3], parentElement:midLevel};
 const nestedMenu = run('extract_navigation.js',{

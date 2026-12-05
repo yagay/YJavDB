@@ -64,6 +64,10 @@
   const candidates = [...menuCandidates.values()];
   // A parent heading can be a button or summary with no navigable URL.
   // Keep its descendants; the native tree synthesizes only their structural parent nodes.
-  const menu = candidates;
+  const menu = candidates.filter(link => {
+    if (!link.path.length) return true;
+    const roots = candidates.filter(parent => !parent.path.length && parent.title === link.path[0]);
+    return !roots.length || roots.some(parent => section(parent.url) === section(link.url));
+  });
   return JSON.stringify({url: location.href, links, categories, menu});
 })();

@@ -226,11 +226,7 @@
     // On /tags, never fall back to generic site navigation: generic links may
     // point to /actors despite being presented alongside Censored filters.
     const unique = new Map();
-    const covered = new Set(tagGroups.concat(formGroups).flatMap(group => group.links.map(link => link.url)));
-    const supplemental = groups.filter(group => group.role !== 'SORT' && !formGroups.includes(group))
-      .map(group => ({...group, links:group.links.filter(link => !covered.has(link.url))}))
-      .filter(group => group.links.length);
-    tagGroups.concat(formGroups, supplemental, groups.filter(group => group.role === 'SORT')).forEach(group => {
+    tagGroups.concat(formGroups, groups.filter(group => group.role === 'SORT')).forEach(group => {
       const key = group.id || JSON.stringify([group.title, group.kind]);
       if (!unique.has(key)) unique.set(key, group);
       else {
