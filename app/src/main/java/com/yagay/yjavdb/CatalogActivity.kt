@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
@@ -505,7 +506,6 @@ class CatalogActivity : ComponentActivity() {
                 val gridStates = remember { PageCache<LazyGridState>() }
                 var largeCover by remember { mutableStateOf(listPrefs.getBoolean("large_cover", false)) }
                 var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
-                var homeFiltersExpanded by remember { mutableStateOf(true) }
                 var showSiteMenu by remember { mutableStateOf(false) }
                 val siteExpansion = rememberSectionExpansion()
                 val filterExpansion = rememberSectionExpansion()
@@ -853,31 +853,9 @@ class CatalogActivity : ComponentActivity() {
                                             options = options,
                                             fallback = siteFilters.value?.takeIf { it.url == currentUrl.value },
                                             loading = loading.value,
-                                            expanded = homeFiltersExpanded,
-                                            onExpand = { homeFiltersExpanded = it },
                                             largeCover = largeCover,
-                                            onCover = {
-                                                largeCover = it
-                                                listPrefs.edit().putBoolean("large_cover", it).apply()
-                                            },
-                                            onOpen = { url ->
-                                                if (!loading.value && valid(url)) openSite(url)
-                                            },
-                                            onMenu = { showSiteMenu = true },
-                                            onAllOptions = { showFilters = true },
-                                            onWebOptions = { openWeb(currentUrl.value) },
-                                            mobilePage = mobilePage,
-                                            onMobilePage = {
-                                                if (mobilePage != it && !loading.value) {
-                                                    mobilePage = it
-                                                    listPrefs.edit().putBoolean("mobile_page", it).apply()
-                                                    filterCache.clear()
-                                                    browser.settings.userAgentString = if (it)
-                                                        WebSettings.getDefaultUserAgent(this@CatalogActivity)
-                                                    else desktopUserAgent(this@CatalogActivity)
-                                                    browser.reload()
-                                                }
-                                            }
+                                            onOpen = { url -> if (!loading.value && valid(url)) openSite(url) },
+                                            onAllOptions = { showFilters = true }
                                         )
                                     }
                                     if (tab == PageTab.LIST || tab == PageTab.RANK) {
@@ -916,19 +894,6 @@ class CatalogActivity : ComponentActivity() {
                                     val entityEntries = directory.value?.takeIf { it.url == currentUrl.value }
                                         ?.items.orEmpty()
                                     val pageControls = pagination.value?.takeIf { it.url == currentUrl.value }
-                                    if (pageControls != null && (pageControls.previous.isNotEmpty() ||
-                                        pageControls.next.isNotEmpty() || pageControls.pages.isNotEmpty())) {
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically) {
-                                            TextButton(onClick = { openSite(pageControls.previous) },
-                                                enabled = !loading.value && pageControls.previous.isNotEmpty()) { Text("上一页") }
-                                            pageControls.pages.forEach { page ->
-                                                TextButton(onClick = { openSite(page.url) }, enabled = !loading.value) { Text(page.title) }
-                                            }
-                                            TextButton(onClick = { openSite(pageControls.next) },
-                                                enabled = !loading.value && pageControls.next.isNotEmpty()) { Text("下一页") }
-                                        }
-                                    }
                                     val gridKey = currentUrl.value + if (cards.isEmpty()) "#directory" else "#list"
                                     val gridState = remember(gridKey) {
                                         gridStates[gridKey] ?: LazyGridState().also { gridStates.put(gridKey, it) }
@@ -942,9 +907,14 @@ class CatalogActivity : ComponentActivity() {
                                             modifier = Modifier.weight(1f),
                                             state = gridState
                                         )
-                                    } else if (cards.isEmpty()) Text(pageStatus.value,
-                                        modifier = Modifier.padding(16.dp))
-                                    else LazyVerticalGrid(columns = GridCells.Fixed(if (largeCover) 1 else 3),
+                                        PageNavigation(pageControls, movieList.value?.nextUrl, loading.value,
+                                            { url -> if (valid(url)) openSite(url) })
+                                    } else if (cards.isEmpty()) {
+                                        Text(pageStatus.value, modifier = Modifier.padding(16.dp).weight(1f))
+                                        PageNavigation(pageControls, movieList.value?.nextUrl, loading.value,
+                                            { url -> if (valid(url)) openSite(url) })
+                                    } else LazyVerticalGrid(columns = GridCells.Fixed(if (largeCover) 1 else 3),
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
                                         state = gridState,
                                         contentPadding = PaddingValues(8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -952,11 +922,9 @@ class CatalogActivity : ComponentActivity() {
                                         items(cards, key = { it.url }) { movie ->
                                             PosterCard(movie, browser.settings.userAgentString, onImageFailure = { imageFailures.value++ }, largeCover = largeCover) { openMovie(movie) }
                                         }
-                                        item {
-                                            OutlinedButton(
-                                                enabled = !loading.value && valid((pageControls?.next ?: movieList.value?.nextUrl).orEmpty()),
-                                                onClick = { (pageControls?.next ?: movieList.value?.nextUrl)?.let(::openSite) }
-                                            ) { Text("下一页") }
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            PageNavigation(pageControls, movieList.value?.nextUrl, loading.value,
+                                                { url -> if (valid(url)) openSite(url) })
                                         }
                                     }
                                     }
@@ -1063,21 +1031,37 @@ class CatalogActivity : ComponentActivity() {
                 }
                 if (showFilters) {
                     ModalBottomSheet(onDismissRequest = { showFilters = false }) {
-                        val groups = siteFilters.value?.groups.orEmpty()
+                        val fallback = siteFilters.value?.takeIf { it.url == currentUrl.value }
+                        val groups = if (tab == PageTab.HOME)
+                            homeFilterGroups(homeOptions.value?.takeIf { it.url == currentUrl.value }, fallback)
+                        else fallback?.groups.orEmpty()
                         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
                             Text("网站分类与筛选", style = MaterialTheme.typography.titleLarge)
                             Text("点击标签应用或取消条件；已选标签会显示高亮。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(12.dp))
-                            if (groups.isEmpty()) {
-                                Text("当前网页没有检测到分类控件。可打开网站分类页后返回，或使用网页模式。",
-                                    modifier = Modifier.padding(vertical = 12.dp))
-                            }
-                            LazyColumn(Modifier.weight(1f), state = filterSheetScroll) {
+                            LazyColumn(Modifier.weight(1f), state = filterSheetScroll,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                item {
+                                    ListDisplayOptions(largeCover, { value ->
+                                        largeCover = value
+                                        listPrefs.edit().putBoolean("large_cover", value).apply()
+                                    }, mobilePage, { value ->
+                                        if (mobilePage != value && !loading.value) {
+                                            mobilePage = value
+                                            listPrefs.edit().putBoolean("mobile_page", value).apply()
+                                            filterCache.clear()
+                                            browser.settings.userAgentString = if (value)
+                                                WebSettings.getDefaultUserAgent(this@CatalogActivity)
+                                            else desktopUserAgent(this@CatalogActivity)
+                                            browser.reload()
+                                        }
+                                    }, loading.value)
+                                }
                                 item {
                                     CategoryFilterGroups(groups, currentUrl.value.substringBefore('?').trimEnd('/'),
-                                        filterExpansion, ::openFilter)
+                                        filterExpansion, ::openFilter, enabled = !loading.value)
                                 }
                             }
                             Button(onClick = {
