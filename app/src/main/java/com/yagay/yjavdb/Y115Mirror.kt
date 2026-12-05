@@ -3,17 +3,17 @@ package com.yagay.yjavdb
 import android.content.Context
 import android.net.Uri
 
-internal data class Y115Snapshot(val version: String = "", val entries: Map<String, Long> = emptyMap(),
-    val syncedAt: Long = 0L, val live: Boolean = false, val message: String = "尚未同步") {
+internal data class Y115Snapshot(val version: String = "", val entries: Map<String, Map<String, Long>> = emptyMap(),
+    val syncedAt: Long = 0L, val live: Boolean = false, val message: String = "尚未同步", val allowedLocations: Set<String> = setOf("saved","played","temp")) {
     fun owns(hash: String, now: Long = System.currentTimeMillis()): Boolean =
         live && now - syncedAt in 0..Y115Mirror.MAX_AGE &&
-            entries[hash]?.let { now - it in 0..Y115Mirror.MAX_AGE } == true
+            entries[hash]?.any { (location, at) -> location in allowedLocations && now - at in 0..Y115Mirror.MAX_AGE } == true
 }
 internal class Y115Mirror(context: Context) {
     private val app = context.applicationContext
     fun sync(previous: Y115Snapshot): Y115Snapshot = try {
         val uri = URI.buildUpon().apply {
-            if (previous.live && previous.version.isNotBlank()) appendQueryParameter("version", previous.version)
+            if (previous.version.isNotBlank()) appendQueryParameter("version", previous.version)
         }.build()
         app.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             check(cursor.moveToFirst() && cursor.getString(0).isEmpty())
@@ -23,19 +23,21 @@ internal class Y115Mirror(context: Context) {
                 "disabled" -> Y115Snapshot(message = "请在 Y115 设置中启用磁力索引联动")
                 "unavailable" -> Y115Snapshot(message = "Y115 未登录或正在初始化")
                 "unchanged" -> {
-                    check(previous.live && previous.version == version)
-                    previous.copy(syncedAt = now, message = "已同步")
+                    check(previous.version == version)
+                    previous.copy(syncedAt = now, live = true, message = "已同步")
                 }
                 "ready" -> {
                     check(version.matches(Regex("[0-9a-f]{64}")))
-                    val rows = HashMap<String, Long>()
+                    val rows = HashMap<String, MutableMap<String, Long>>()
                     while (cursor.moveToNext()) {
                         val hash = Btih.normalize(cursor.getString(0)) ?: error("Invalid hash")
                         check(cursor.getString(3) == version && cursor.getString(1) in setOf("saved", "played", "temp"))
-                        rows[hash] = maxOf(rows[hash] ?: 0L, cursor.getLong(2))
+                        val location = cursor.getString(1)
+                        val locations = rows.getOrPut(hash) { linkedMapOf() }
+                        locations[location] = maxOf(locations[location] ?: 0L, cursor.getLong(2))
                         check(rows.size <= 200000)
                     }
-                    Y115Snapshot(version, rows.toMap(), now, true, "已同步")
+                    Y115Snapshot(version, rows.mapValues { it.value.toMap() }, now, true, "已同步", previous.allowedLocations)
                 }
                 else -> Y115Snapshot(message = "索引状态无效")
             }

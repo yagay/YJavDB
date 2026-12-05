@@ -12,44 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-internal fun homeOptionLabel(title: String): String = when (title.trim().lowercase()) {
-    "all" -> "全部"
-    "censored" -> "有码"
-    "uncensored" -> "无码"
-    "western" -> "欧美"
-    "anime" -> "动画"
-    "sorted by magnet updated date", "sort by magnet updated date" -> "磁力更新时间"
-    "sorted by released date", "sort by released date" -> "发行日期"
-    "sorted by release date", "sort by release date" -> "发行日期"
-    "sorted by rating", "sort by rating" -> "评分"
-    else -> title
-}
-
-/** Combine both page extractors without losing the hierarchy or original destinations. */
-internal fun homeFilterGroups(options: HomeOptions?, fallback: SiteFilters?): List<FilterGroup> {
-    val parsed = fallback?.groups.orEmpty()
-    val covered = parsed.flatMap { it.links }.map { it.url }.toSet()
-    fun supplement(items: List<HomeOption>, role: GroupRole): List<FilterGroup> =
-        items.filterNot { it.url in covered }.groupBy { it.group to it.path }.map { (key, values) ->
-            val path = key.second.ifEmpty { listOf(if (role == GroupRole.SORT) "排序" else "筛选 ${key.first + 1}") }
-            FilterGroup(path.last(), values.map {
-                FilterLink(homeOptionLabel(it.title), it.url, it.selected,
-                    kind = if (role == GroupRole.SORT) ControlKind.SORT else ControlKind.LINK,
-                    disabled = it.disabled)
-            }, path, "home:${role.name}:${key.first}:${path.joinToString("/")}", role)
-        }
-    return parsed.map { group ->
-        if (group.role != GroupRole.SORT) group else group.copy(links = group.links.map {
-            it.copy(title = homeOptionLabel(it.title))
-        })
-    } + supplement(options?.filters.orEmpty(), GroupRole.FILTER) + supplement(options?.sorting.orEmpty(), GroupRole.SORT)
-}
-
 /** Keep only navigation and a short status row above the grid. Detailed controls live in the sheet. */
 @Composable
 internal fun HomeListControls(
     options: HomeOptions?, fallback: SiteFilters?, loading: Boolean,
-    largeCover: Boolean, onOpen: (String) -> Unit, onAllOptions: () -> Unit
+    columns: Int, onOpen: (String) -> Unit, onAllOptions: () -> Unit
 ) {
     val tabs = options?.tabs.orEmpty()
     val groups = homeFilterGroups(options, fallback)
@@ -78,7 +45,7 @@ internal fun HomeListControls(
                 Text(if (selected > 0) "筛选 ($selected)" else "筛选")
             }
             TextButton(onClick = onAllOptions, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(if (largeCover) "大封面" else "小封面")
+                Text("$columns 列")
             }
         }
     }
@@ -86,24 +53,23 @@ internal fun HomeListControls(
 }
 
 @Composable
-internal fun ListDisplayOptions(largeCover: Boolean, onCover: (Boolean) -> Unit,
-    mobilePage: Boolean, onMobilePage: (Boolean) -> Unit, loading: Boolean) {
+internal fun ListDisplayOptions(columns: Int, onCover: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("列表显示", style = MaterialTheme.typography.titleSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = largeCover, onClick = { onCover(true) }, label = { Text("大封面") })
-            FilterChip(selected = !largeCover, onClick = { onCover(false) }, label = { Text("小封面") })
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("移动网页模式")
-                Text("切换网页数据读取方式", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            (1..3).forEach { count ->
+                FilterChip(selected = columns == count, onClick = { onCover(count) }, label = { Text("$count 列") })
             }
-            Switch(checked = mobilePage, onCheckedChange = onMobilePage, enabled = !loading)
         }
         HorizontalDivider()
     }
+}
+
+@Composable
+internal fun WebModeSetting(mobilePage: Boolean, onMobilePage: (Boolean) -> Unit, loading: Boolean) {
+    ListItem(headlineContent = { Text("移动网页模式") },
+        supportingContent = { Text("切换网页数据读取方式") },
+        trailingContent = { Switch(checked = mobilePage, onCheckedChange = onMobilePage, enabled = !loading) })
 }
 
 @Composable

@@ -5,16 +5,75 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class Page(val url: String, val title: String, val visitedAt: Long)
+data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 1) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
+        upgradeTo2(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) upgradeTo2(db)
+    }
+    private fun upgradeTo2(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
+        db.execSQL("CREATE INDEX IF NOT EXISTS work_evidence_hash ON work_evidence(hash)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS work_metadata(work_key TEXT PRIMARY KEY, cover TEXT NOT NULL, code TEXT NOT NULL)")
+    }
+    internal fun loadEvidence(): Map<String, WorkEvidence> {
+        val hashes = linkedMapOf<String, MutableSet<String>>()
+        val ltx = linkedMapOf<String, MutableSet<String>>()
+        readableDatabase.rawQuery("SELECT work_key,hash,ltx FROM work_evidence", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val key = cursor.getString(0)
+                val hash = cursor.getString(1)
+                hashes.getOrPut(key) { linkedSetOf() }.add(hash)
+                if (cursor.getInt(2) != 0) ltx.getOrPut(key) { linkedSetOf() }.add(hash)
+            }
+        }
+        return hashes.mapValues { (key, values) -> WorkEvidence(values.toSet(), ltx[key].orEmpty().toSet()) }
+    }
+    internal fun writeEvidence(key: String, evidence: WorkEvidence) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (hash in evidence.hashes) {
+                val values = ContentValues().apply {
+                    put("work_key", key); put("hash", hash); put("ltx", if (hash in evidence.ltx) 1 else 0)
+                    put("observed", System.currentTimeMillis())
+                }
+                db.insertWithOnConflict("work_evidence", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                if (hash in evidence.ltx) db.execSQL("UPDATE work_evidence SET ltx=1 WHERE work_key=? AND hash=?", arrayOf(key,hash))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun rememberMetadata(card: MovieCard) {
+        val key = workKey(card.url) ?: return
+        if (card.cover.isBlank() && card.code.isBlank()) return
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("work_key", key); put("cover", card.cover); put("code", card.code)
+        }
+        db.insertWithOnConflict("work_metadata", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        if (card.cover.isNotBlank()) db.execSQL("UPDATE work_metadata SET cover=? WHERE work_key=?", arrayOf(card.cover,key))
+        if (card.code.isNotBlank()) db.execSQL("UPDATE work_metadata SET code=? WHERE work_key=?", arrayOf(card.code,key))
+    }
+    private fun metadata(pages: List<Page>): List<Page> {
+        val keys = pages.mapNotNull { workKey(it.url) }.distinct()
+        if (keys.isEmpty()) return pages
+        val entries = HashMap<String, Pair<String, String>>()
+        val placeholders = keys.joinToString(",") { "?" }
+        readableDatabase.rawQuery("SELECT work_key,cover,code FROM work_metadata WHERE work_key IN ($placeholders)", keys.toTypedArray()).use {
+            while (it.moveToNext()) entries[it.getString(0)] = it.getString(1) to it.getString(2)
+        }
+        return pages.map { page ->
+            entries[workKey(page.url)]?.let { page.copy(cover = it.first, code = it.second) } ?: page
+        }
+    }
 
     private fun put(table: String, urlColumn: String, url: String, title: String, timeColumn: String) {
         val v = ContentValues().apply { put(urlColumn, url); put("title", title.take(300)); put(timeColumn, System.currentTimeMillis()) }
@@ -31,7 +90,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 1)
         val timestamp = if (table == "history") "visited" else "added"
         return readableDatabase.rawQuery("SELECT url,title,$timestamp FROM $table ORDER BY $timestamp DESC LIMIT 500", null).use { cursor ->
             buildList { while (cursor.moveToNext()) add(Page(cursor.getString(0), cursor.getString(1), cursor.getLong(2))) }
-        }
+        }.let(::metadata)
     }
     fun saveMagnet(item: Magnet) {
         val cv = ContentValues().apply {

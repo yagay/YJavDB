@@ -1,0 +1,81 @@
+package com.yagay.yjavdb
+
+import android.content.Context
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal data class CatalogDataState(
+    val bookmarks: List<Page> = emptyList(),
+    val history: List<Page> = emptyList(),
+    val magnets: List<Magnet> = emptyList(),
+    val works: Map<String, WorkEvidence> = emptyMap()
+)
+
+/** Serialize DB operations on IO. No database queries in Compose or WebView callbacks. */
+internal class CatalogDataRepository(context: Context, private val scope: CoroutineScope,
+    private val diagnostics: CatalogDiagnostics) {
+    private val app = context.applicationContext
+    private val store = Store(app)
+    private val lock = Mutex()
+    private var initialized = false
+    private val mutable = MutableStateFlow(CatalogDataState())
+    val state = mutable.asStateFlow()
+    init { scope.coroutineContext[Job]?.invokeOnCompletion { runCatching { store.close() } } }
+    private suspend fun initialize() {
+        if (!initialized) {
+            migrateWorkEvidence(app, store)
+            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence())
+            initialized = true
+        }
+    }
+    private fun work(block: suspend () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try { lock.withLock { initialize(); block() } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { diagnostics.event("storage_error") }
+        }
+    }
+    fun refresh() = work {
+        mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"),
+            history = store.pages("history"), magnets = store.magnets())
+    }
+    fun visit(url: String, title: String) = work {
+        if (valid(url)) {
+            store.history(url, title)
+            mutable.value = mutable.value.copy(history = store.pages("history"))
+        }
+    }
+    fun toggleBookmark(url: String, title: String, card: MovieCard? = null) = work {
+        if (!valid(url)) return@work
+        if (card != null) store.rememberMetadata(card)
+        if (store.hasBookmark(url)) store.removeBookmark(url) else store.bookmark(url, title)
+        mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"))
+    }
+    fun observe(snapshot: PageSnapshot) = work {
+        if (snapshot.blocked || snapshot.kind != PageKind.DETAIL) return@work
+        val key = workKey(snapshot.url) ?: return@work
+        snapshot.details?.let {
+            store.rememberMetadata(MovieCard(it.url,it.title,it.code,it.cover))
+            mutable.value = mutable.value.copy(history = store.pages("history"), bookmarks = store.pages("bookmarks"))
+        }
+        val evidence = WorkEvidence.from(snapshot.magnetRows.orEmpty())
+        if (evidence.hashes.isNotEmpty()) {
+            val old = mutable.value.works[key] ?: WorkEvidence()
+            val merged = old.merge(evidence)
+            if (old != merged) {
+                store.writeEvidence(key, evidence)
+                mutable.value = mutable.value.copy(works = mutable.value.works + (key to merged))
+                diagnostics.event("work_evidence", "hashes" to evidence.hashes.size, "ltx" to evidence.ltx.size)
+            }
+        }
+    }
+    fun remember(card: MovieCard) = work { store.rememberMetadata(card) }
+    fun saveMagnet(magnet: Magnet) = work {
+        if (MagnetTools.hash(magnet.uri) == null) return@work
+        store.saveMagnet(magnet)
+        mutable.value = mutable.value.copy(magnets = store.magnets())
+    }
+}

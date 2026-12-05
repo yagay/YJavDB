@@ -38,3 +38,12 @@ jobs:
           name: YJavDB-${{ github.ref_name }}-${{ env.SHORT_SHA }}-Debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: YJavDB-${{ github.ref_name }}-${{ env.SHORT_SHA }}-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: ignore

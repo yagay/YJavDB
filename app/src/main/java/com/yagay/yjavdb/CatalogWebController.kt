@@ -1,0 +1,169 @@
+package com.yagay.yjavdb
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.*
+import kotlinx.coroutines.*
+
+/** Owns WebView callbacks, generation checks, and cancellable hydration work. */
+@SuppressLint("SetJavaScriptEnabled")
+internal class CatalogWebController(
+    context: Context, private val scope: CoroutineScope, private val model: CatalogPageModel,
+    private val mobile: () -> Boolean, private val login: () -> Boolean,
+    private val diagnostics: CatalogDiagnostics, private val onSnapshot: (PageSnapshot) -> Unit,
+    private val onVisit: (String, String) -> Unit, private val onRendererRetry: () -> Unit
+) {
+    private val parser = PageParserEngine(context)
+    private var generation = 0L
+    private var parseJob: Job? = null
+    private var hydration: Job? = null
+    private var destroyed = false
+    private var rendererLost = false
+    private var failed = false
+    private var lastVisitGeneration = -1L
+    private var startedAt = 0L
+    private val ctx = context
+    val webView: WebView = createLightWebView(context).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mediaPlaybackRequiresUserGesture = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.userAgentString = userAgent()
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        webChromeClient = WebChromeClient()
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+                request?.url?.toString()?.let { !valid(it) } ?: true
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (destroyed || url == null || !valid(url)) return
+                invalidate()
+                failed = false
+                startedAt = android.os.SystemClock.elapsedRealtime()
+                model.start(url, mobile())
+            }
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                if (destroyed || view == null || url == null || !valid(url) || view.url != url) return
+                model.history(view.canGoBack(), view.canGoForward())
+                if (model.state.value.loading || model.state.value.url == url) return
+                invalidate()
+                failed = false
+                model.start(url, mobile())
+                model.finish(url, view.canGoBack(), view.canGoForward())
+                hydrate()
+            }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (destroyed || view == null || url == null || !valid(url) || view.url != url) return
+                if (failed || login()) return
+                model.finish(url, view.canGoBack(), view.canGoForward())
+                diagnostics.event("page_loaded", "ms" to (android.os.SystemClock.elapsedRealtime() - startedAt))
+                hydrate()
+            }
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                rendererLost = true
+                failed = true
+                invalidate()
+                model.fail(model.state.value.url, "网页渲染进程已退出，请重试恢复", rendererGone = true)
+                diagnostics.event("renderer_lost")
+                if (view != null) runCatching {
+                    (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    view.destroy()
+                }
+                return true
+            }
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
+                if (request?.isForMainFrame == true) fail(request.url.toString(), "网页 HTTP ${response?.statusCode ?: 0}")
+            }
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame == true) fail(request.url.toString(), "网页加载失败（${error?.errorCode ?: 0}），请重试")
+            }
+        }
+    }
+    private fun userAgent(): String = if (mobile()) WebSettings.getDefaultUserAgent(ctx) else
+        WebSettings.getDefaultUserAgent(ctx).replace(Regex("\\(Linux; Android[^)]*\\)"), "(Windows NT 10.0; Win64; x64)")
+            .replace(" Mobile Safari/", " Safari/")
+    private fun invalidate() { generation++; parseJob?.cancel(); hydration?.cancel(); parseJob = null }
+    private fun fail(url: String, message: String) {
+        if (model.state.value.url != url) return
+        failed = true
+        invalidate()
+        model.fail(url, message)
+        diagnostics.event("page_failed")
+    }
+    fun currentRoute(): String = model.state.value.url
+    fun open(url: String) {
+        if (destroyed || !valid(url)) return
+        if (rendererLost) { onRendererRetry(); return }
+        invalidate(); failed = false; model.start(url, mobile())
+        webView.loadUrl(url)
+    }
+    fun reload() {
+        if (destroyed) return
+        if (rendererLost) { onRendererRetry(); return }
+        invalidate(); failed = false; model.start(currentRoute(), mobile())
+        webView.reload()
+    }
+    fun switchMode() {
+        invalidate(); model.clear(clearNavigation = true)
+        if (!rendererLost) webView.settings.userAgentString = userAgent()
+        reload()
+    }
+    fun pauseParsing() { invalidate() }
+    fun poll() { if (isHomeList(model.state.value.url)) parse(false) }
+    private fun hydrate() {
+        hydration?.cancel()
+        parse(true)
+        val expected = generation
+        hydration = scope.launch {
+            delay(700)
+            if (expected != generation || destroyed || failed) return@launch
+            val initial = model.state.value.snapshot
+            if (initial?.usable() != true || initial.kind == PageKind.DETAIL ||
+                (initial.listing?.cards.isNullOrEmpty() && initial.directory?.items.isNullOrEmpty())) {
+                parse(true)
+                delay(1500)
+                val latest = model.state.value.snapshot
+                if (expected == generation && !failed &&
+                    (latest?.usable() != true || (latest.kind == PageKind.DETAIL && latest.magnetRows.isNullOrEmpty()))) parse(true)
+            }
+        }
+    }
+    private fun parse(force: Boolean) {
+        val url = webView.url ?: return
+        val state = model.state.value
+        if (destroyed || failed || login() || state.loading || url != state.url || !valid(url) || parseJob?.isActive == true) return
+        val expected = generation
+        parseJob = scope.launch {
+            val snapshot = withTimeoutOrNull(8_000) { parser.read(webView, url, force) } ?: return@launch
+            if (destroyed || failed || login() || expected != generation || webView.url != url) return@launch
+            model.accept(snapshot)
+            diagnostics.event("parsed", "ms" to snapshot.elapsedMs, "failed" to snapshot.failedExtractors,
+                "groups" to (snapshot.filters?.groups?.size ?: 0), "cards" to (snapshot.listing?.cards?.size ?: 0),
+                "blocked" to if (snapshot.blocked) 1 else 0)
+            if (!snapshot.blocked) {
+                onSnapshot(snapshot)
+                if (lastVisitGeneration != generation && snapshot.usable()) {
+                    lastVisitGeneration = generation
+                    onVisit(url, webView.title ?: url)
+                }
+            }
+        }
+    }
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        invalidate()
+        if (rendererLost) return
+        runCatching {
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
+            webView.destroy()
+        }
+    }
+}

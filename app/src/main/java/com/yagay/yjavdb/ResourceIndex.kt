@@ -19,8 +19,7 @@ internal object LtxMetadata {
 }
 internal fun workKey(url: String): String? = runCatching {
     val uri = URI(url)
-    val host = uri.host.orEmpty()
-    if (uri.scheme != "https" || uri.userInfo != null || (host != "javdb.com" && !host.endsWith(".javdb.com"))) null
+    if (!valid(url)) null
     else uri.path.trimEnd('/').takeIf { it.matches(Regex("/(?:v|video|videos)/[^/]+")) }
         ?.substringAfterLast('/')?.let { "/v/$it" }
 }.getOrNull()
@@ -32,26 +31,17 @@ internal data class WorkEvidence(val hashes: Set<String> = emptySet(), val ltx: 
             items.filter(LtxMetadata::qualified).mapNotNull { MagnetTools.hash(it.uri) }.toSet())
     }
 }
-/** Only observed evidence, no title matching or background page requests. */
-internal class WorkMagnetIndex(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("work_magnet_index_v1", Context.MODE_PRIVATE)
-    fun load(): Map<String, WorkEvidence> {
-        val all = prefs.all
-        return all.keys.filter { it.startsWith("/v/") }.associateWith { key ->
-            fun read(name: String) = (all[name] as? Set<*>)?.mapNotNull { (it as? String)?.let(Btih::normalize) }?.toSet().orEmpty()
-            val hashes = read(key)
-            WorkEvidence(hashes, read("ltx:$key").intersect(hashes))
-        }
+/** One-time migration preserves observations from existing installs. */
+internal fun migrateWorkEvidence(context: Context, store: Store) {
+    val prefs = context.getSharedPreferences("work_magnet_index_v1", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("sqlite_migrated_v2", false)) return
+    val all = prefs.all
+    for (key in all.keys.filter { it.startsWith("/v/") }) {
+        fun read(name: String) = (all[name] as? Set<*>)?.mapNotNull { (it as? String)?.let(Btih::normalize) }?.toSet().orEmpty()
+        val hashes = read(key)
+        store.writeEvidence(key, WorkEvidence(hashes, read("ltx:$key").intersect(hashes)))
     }
-    fun record(previous: Map<String, WorkEvidence>, url: String, items: List<Magnet>): Map<String, WorkEvidence> {
-        val key = workKey(url) ?: return previous
-        val evidence = WorkEvidence.from(items)
-        if (evidence.hashes.isEmpty()) return previous
-        val merged = (previous[key] ?: WorkEvidence()).merge(evidence)
-        if (merged == previous[key]) return previous
-        prefs.edit().putStringSet(key, merged.hashes).putStringSet("ltx:$key", merged.ltx).apply()
-        return previous + (key to merged)
-    }
+    prefs.edit().putBoolean("sqlite_migrated_v2", true).commit()
 }
 internal data class ResourceFlags(val ltx: Boolean = false, val owned: Boolean = false)
 internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMap(), val mirror: Y115Snapshot = Y115Snapshot()) {

@@ -27,6 +27,7 @@ internal fun OfficialLoginPanel(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableIntStateOf(0) }
+    var sessionHint by remember { mutableStateOf("请在网页完成登录；返回 App 后会重新加载会话。") }
     val allow by rememberUpdatedState(isAllowed)
     val login = remember(context, loginUrl) {
         createLightWebView(context).apply {
@@ -59,6 +60,17 @@ internal fun OfficialLoginPanel(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
                     Log.d("YJavDB", "Login main frame finished")
+                    view?.evaluateJavascript("""(() => {
+                        const signedIn = !!document.querySelector('a[href*="/logout"], form[action*="/logout"]');
+                        const form = !!document.querySelector('input[type="password"]');
+                        return signedIn ? "signed_in" : form ? "form" : "unknown";
+                    })()""") { result ->
+                        sessionHint = when {
+                            result.contains("signed_in") -> "检测到网站退出登录入口，可以返回 App。"
+                            result.contains("form") -> "登录表单仍显示，请完成网站登录。"
+                            else -> "无法确认登录状态，请在网页确认后返回 App。"
+                        }
+                    }
                     // Report rendering metadata only; never collect form values or cookies.
                     view?.evaluateJavascript(
                         """JSON.stringify({dark:matchMedia('(prefers-color-scheme: dark)').matches,bodyBackground:document.body?getComputedStyle(document.body).backgroundColor:null,bodyColor:document.body?getComputedStyle(document.body).color:null,htmlFilter:getComputedStyle(document.documentElement).filter,bodyOpacity:document.body?getComputedStyle(document.body).opacity:null})"""
@@ -109,7 +121,7 @@ internal fun OfficialLoginPanel(
         Column(Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (loading) "正在加载官方登录页… $progress%" else
-                error ?: "请在网页完成登录；确认登录成功后点击返回 App。",
+                error ?: sessionHint,
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {

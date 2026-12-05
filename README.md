@@ -105,3 +105,17 @@ The current build environment does **not** include Gradle or Android SDK; **no A
 - 网站分类从当前已打开网页的导航 DOM **按需**提取，校验链接仍属于 JavDB HTTPS 域名；不后台扫描。
 - 分类提取无法识别时保留网站浏览回退路径。
 - 这仍是源码验证版本，尚未经过真实网站及 Android SDK 编译验证。
+
+
+## test 0.9.7 architecture
+
+- CatalogWebController owns cancellable WebView navigation and batched, page-type-specific extraction.
+- CatalogPageModel exposes a route-scoped StateFlow with short-lived snapshot caching.
+- CategoryRepository unifies supplementary and native filter actions; CategoryTree keeps path identity.
+- CatalogDataRepository performs serialized database work on IO. Schema 2 preserves old history,
+  favorites and magnets and migrates previously observed LTX/hash evidence from preferences.
+- Y115LinkController coalesces provider notifications, verifies current index versions and keeps
+  saved / played / temporary resource locations separate.
+- Display settings support 1–3 columns, persisted route positions, consistent badges and error states.
+- Diagnostic export contains bounded, redacted timing and count events. No cookies or credentials are logged.
+- The existing SQLite and preferences implementations remain for migration compatibility; no Room or DataStore dependency is introduced.

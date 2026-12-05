@@ -10,7 +10,7 @@ fun buildLiteral(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"
 android {
  namespace = "com.yagay.yjavdb"
  compileSdk = 35
- defaultConfig { applicationId = "com.yagay.yjavdb"; minSdk = 26; targetSdk = 34; versionCode = 15; versionName = "0.9.6-test"; buildConfigField("String", "BUILD_BRANCH", buildLiteral(buildBranch)); buildConfigField("String", "BUILD_REVISION", buildLiteral(buildRevision)) }
+ defaultConfig { applicationId = "com.yagay.yjavdb"; minSdk = 26; targetSdk = 34; versionCode = 16; versionName = "0.9.7-test"; buildConfigField("String", "BUILD_BRANCH", buildLiteral(buildBranch)); buildConfigField("String", "BUILD_REVISION", buildLiteral(buildRevision)) }
  buildTypes { release { isMinifyEnabled = false }; debug { versionNameSuffix = "-debug" } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
@@ -18,6 +18,8 @@ android {
 }
 dependencies {
  implementation("androidx.activity:activity-compose:1.9.3")
+ implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+ implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
  implementation(platform("androidx.compose:compose-bom:2024.11.00"))
  implementation("androidx.compose.ui:ui")
  implementation("androidx.compose.foundation:foundation")

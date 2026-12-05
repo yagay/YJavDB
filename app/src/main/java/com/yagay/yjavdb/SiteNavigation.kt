@@ -66,8 +66,4 @@ data class SiteNavigation(val url: String, val links: List<SiteLink>, val catego
     }
 }
 
-private fun validNavigationUrl(url: String): Boolean = runCatching {
-    val uri = java.net.URI(url)
-    val host = uri.host.orEmpty()
-    uri.scheme == "https" && uri.userInfo == null && (host == "javdb.com" || host.endsWith(".javdb.com"))
-}.getOrDefault(false)
+private fun validNavigationUrl(url: String): Boolean = SitePolicy.allowed(url)
