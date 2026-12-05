@@ -12,7 +12,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
@@ -30,10 +31,17 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
         controller.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (settings.mode == ResourceScanMode.VISIBLE) {
                 snapshotFlow { if (grid.isScrollInProgress) emptyList() else visible() }
-                    .distinctUntilChanged().collectLatest { urls ->
-                        if (urls.isNotEmpty()) { delay(500); controller.scan(urls,agent) }
+                    .distinctUntilChanged().conflate().collect { urls ->
+                        if (urls.isNotEmpty()) {
+                            delay(500)
+                            controller.scan(urls,agent) { url ->
+                                !grid.isScrollInProgress && url in visible()
+                            }
+                        }
                     }
-            } else requests.collectLatest { controller.scan(visible(),agent) }
+            } else requests.collect { controller.scan(visible(),agent) { url ->
+                !grid.isScrollInProgress && url in visible()
+            } }
         }
     }
     if (settings.mode != ResourceScanMode.CACHE) {

@@ -4,7 +4,7 @@ import android.content.Context
 
 /** A bounded, persistent observation timestamp cache. No cookie, URI or title is stored here. */
 internal class ResourceScanCache(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("resource_scan_cache_v1", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("resource_scan_cache_v2", Context.MODE_PRIVATE)
     private fun key(url: String): String? = workKey(url)?.let(::positionDigest)
     fun fresh(url: String, hours: Int, now: Long = System.currentTimeMillis()): Boolean {
         val id = key(url) ?: return true

@@ -74,8 +74,10 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         try {
             lock.withLock {
                 initialize()
-                if (rows.isEmpty()) return@withLock false
+                if (rows.none { MagnetTools.hash(it.uri) != null }) return@withLock false
                 recordEvidence(key, rows)
+                val merged = mutable.value.works[key] ?: WorkEvidence()
+                diagnostics.event("preview_index_verified","hashes" to merged.hashes.size,"ltx" to merged.ltx.size)
                 true
             }
         } catch (e: CancellationException) { throw e }

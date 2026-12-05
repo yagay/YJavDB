@@ -147,3 +147,5 @@ Login and browsing WebViews share the same CookieManager, DOM storage configurat
 ### Visible item resource markers
 
 The resource-marker setting supports automatic visible items, manual visible items, or cache-only operation. A single foreground preview worker shares the ordinary website session and records only verified evidence in the existing SQLite index. Observations expire for rechecking after the configured 6h–7d interval. Unavailable or empty results are not asserted as absent; access restrictions pause scanning. No background site-wide traversal, resource download, or credential export occurs.
+
+Visible-item scanning now coalesces viewport changes without cancelling an already-started single-item request. Every new request rechecks visibility and the original rate limit. A second local DOM read captures delayed labels, without issuing another page navigation. Scan timestamps use a new cache namespace to recheck older incomplete observations; verified existing evidence is preserved. Diagnostics distinguish cache hits, cancellation, completed items, hydration, index updates and visible badges.

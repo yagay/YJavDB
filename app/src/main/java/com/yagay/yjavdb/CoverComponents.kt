@@ -54,8 +54,14 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                 Text("暂无封面", style = MaterialTheme.typography.labelSmall)
             }
         }
-        if (workUrl != null) ResourceBadges(LocalResourceState.current.flags(workUrl),
-            Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset))
+        if (workUrl != null) {
+            val flags = LocalResourceState.current.flags(workUrl)
+            LaunchedEffect(workUrl, flags) {
+                if (flags.ltx || flags.owned) diagnostics?.event("cover_badge_visible",
+                    "ltx" to flags.ltx.asLog(), "owned" to flags.owned.asLog())
+            }
+            ResourceBadges(flags, Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset))
+        }
     }
 }
 

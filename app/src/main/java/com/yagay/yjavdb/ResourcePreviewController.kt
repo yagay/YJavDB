@@ -67,7 +67,7 @@ internal class ResourcePreviewController(private val context: Context,
         while (unknownUntil.size > 300) unknownUntil.remove(unknownUntil.keys.first())
     }
 
-    suspend fun scan(urls: List<String>, agent: String) = lock.withLock {
+    suspend fun scan(urls: List<String>, agent: String, stillVisible: (String) -> Boolean) = lock.withLock {
         val config = settings.value
         if (config.mode == ResourceScanMode.CACHE || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@withLock
         if (loginPaused) { mutableStatus.value = ResourceScanStatus.LOGIN; return@withLock }
@@ -75,22 +75,35 @@ internal class ResourcePreviewController(private val context: Context,
         mutableStatus.value = ResourceScanStatus.IDLE
         val targets = ResourceScanPolicy.candidates(urls)
         diagnostics.event("preview_batch","visible" to targets.size)
+        var completed = 0
+        var skipped = 0
+        var started = 0
         try {
             for (url in targets) {
                 currentCoroutineContext().ensureActive()
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || config != settings.value) break
                 val now = SystemClock.elapsedRealtime()
                 val key = workKey(url) ?: continue
-                if (cache.fresh(url,config.ttlHours) || (unknownUntil[key] ?: 0L) > now) continue
+                if (!stillVisible(url)) { skipped++; continue }
+                if (cache.fresh(url,config.ttlHours)) {
+                    skipped++; diagnostics.event("preview_cache_hit"); continue
+                }
+                if ((unknownUntil[key] ?: 0L) > now) {
+                    skipped++; diagnostics.event("preview_retry_deferred"); continue
+                }
                 delay((ResourceScanPolicy.REQUEST_INTERVAL_MS - (now - lastRequest)).coerceAtLeast(0L))
                 currentCoroutineContext().ensureActive()
-                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) break
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || config != settings.value) break
+                // The viewport may have moved while waiting. Do not start stale items.
+                if (!stillVisible(url)) { skipped++; continue }
                 lastRequest = SystemClock.elapsedRealtime()
                 mutableStatus.value = ResourceScanStatus.RUNNING
-                diagnostics.event("preview_start")
+                started++
+                diagnostics.event("preview_start","item" to started,"batchSize" to targets.size)
                 val result = try { inspect(url,agent) }
-                    catch (e: CancellationException) { throw e }
+                    catch (e: CancellationException) { diagnostics.event("preview_item_cancelled"); throw e }
                     catch (_: Exception) { PreviewResult.Retry }
+                completed++
                 when (result) {
                     is PreviewResult.Success -> {
                         if (repository.observePreview(url,result.rows)) {
@@ -125,7 +138,12 @@ internal class ResourcePreviewController(private val context: Context,
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            diagnostics.event("preview_batch_cancelled","started" to started,"completed" to completed)
+            throw e
         } finally {
+            diagnostics.event("preview_batch_end","started" to started,"completed" to completed,
+                "skipped" to skipped,"total" to targets.size)
             if (mutableStatus.value == ResourceScanStatus.RUNNING) mutableStatus.value = ResourceScanStatus.IDLE
         }
     }
@@ -194,16 +212,20 @@ internal class ResourcePreviewController(private val context: Context,
             } ?: return PreviewResult.Retry
             if (loaded != PreviewResult.Loaded) return loaded
             delay(350)
-            var snapshot = withTimeoutOrNull(5000) { parser.read(view,view.url ?: url,true) }
-            if (snapshot?.blocked == true) return PreviewResult.Restricted
-            if (snapshot?.magnetRows.isNullOrEmpty()) {
-                delay(650)
-                snapshot = withTimeoutOrNull(5000) { parser.read(view,view.url ?: url,true) }
-            }
-            val result = snapshot ?: return PreviewResult.Retry
-            if (result.blocked) return PreviewResult.Restricted
-            if (!sameMoviePage(result.url,url) || !result.usable()) return PreviewResult.Retry
-            val rows = result.magnetRows.orEmpty()
+            val first = withTimeoutOrNull(5000) { parser.read(view,view.url ?: url,true) }
+            if (first?.blocked == true) return PreviewResult.Restricted
+            // A nonempty early result can still have incomplete labels. Read the
+            // existing DOM once more after hydration, without another navigation.
+            delay(650)
+            val second = withTimeoutOrNull(5000) { parser.read(view,view.url ?: url,true) }
+            if (second?.blocked == true) return PreviewResult.Restricted
+            val snapshots = listOfNotNull(first,second).filter { sameMoviePage(it.url,url) && it.usable() }
+            if (snapshots.isEmpty()) return PreviewResult.Retry
+            val rows = snapshots.flatMap { it.magnetRows.orEmpty() }.distinct()
+            diagnostics.event("preview_hydration","first" to (first?.magnetRows?.size ?: 0),
+                "second" to (second?.magnetRows?.size ?: 0),
+                "firstLtx" to first?.magnetRows.orEmpty().count(LtxMetadata::qualified),
+                "secondLtx" to second?.magnetRows.orEmpty().count(LtxMetadata::qualified))
             return if (rows.isNotEmpty()) PreviewResult.Success(rows) else PreviewResult.Empty
         } finally {
             runCatching { view.stopLoading() }
