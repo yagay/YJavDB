@@ -597,7 +597,7 @@ const listSection = (label, marker = 'movie-list') => ({
   getAttribute:k=>k==='class'?marker:null,
   matches:selector=>selector.includes('.movie-list'),
   children:[], parentElement:null,
-  previousElementSibling:label?{matches:()=>true,textContent:label}:null,
+  previousElementSibling:label?{matches:selector=>selector.split(',').includes('h2'),tagName:'H2',textContent:label}:null,
   contains:()=>false,
   querySelectorAll:()=>[]
 });
