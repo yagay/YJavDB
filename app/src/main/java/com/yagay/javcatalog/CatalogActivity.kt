@@ -74,9 +74,20 @@ private enum class PageTab(val title: String) {
 }
 
 class CatalogActivity : ComponentActivity() {
+    private var incomingLink by mutableStateOf<Pair<Long, String>?>(null)
+    private var linkSequence = 0L
+    private fun receiveLink(intent: Intent?) {
+        intent?.dataString?.takeIf(::valid)?.let { incomingLink = (++linkSequence) to it }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveLink(intent)
+    }
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        receiveLink(intent)
         val store = Store(this)
         val cardsJs = assets.open("extract_cards.js").bufferedReader().use { it.readText() }
         val detailsJs = assets.open("extract_details.js").bufferedReader().use { it.readText() }
@@ -292,8 +303,8 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
             }
-            loadUrl(SITE)
         }
+        browser.loadUrl(incomingLink?.second ?: SITE)
         fun openSite(url: String) {
             if (valid(url)) browser.loadUrl(url)
         }
@@ -313,11 +324,6 @@ class CatalogActivity : ComponentActivity() {
             browser.settings.userAgentString = desktopUserAgent(this)
             browser.loadUrl(loginReturnUrl.value.takeIf { valid(it) } ?: SITE)
         }
-        fun openLegacy(url: String) {
-            startActivity(Intent(this, MainActivity::class.java).apply {
-                if (valid(url)) data = Uri.parse(url)
-            })
-        }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
                 var tab by remember { mutableStateOf(PageTab.HOME) }
@@ -327,11 +333,15 @@ class CatalogActivity : ComponentActivity() {
                 var search by remember { mutableStateOf("") }
                 var selected by remember { mutableStateOf<MovieCard?>(null) }
                 var webDetail by remember { mutableStateOf(false) }
+                var webMode by remember { mutableStateOf(false) }
+                var webAddress by remember { mutableStateOf("") }
                 var showMagnets by remember { mutableStateOf(false) }
                 var showFilters by remember { mutableStateOf(false) }
                 fun openCategory(url: String) {
                     if (!valid(url)) return
                     selected = null
+                    webMode = false
+                    webDetail = false
                     showFilters = false
                     val route = Uri.parse(url).path.orEmpty().trimEnd('/')
                     tab = when {
@@ -361,15 +371,59 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun openMovie(card: MovieCard) {
                     if (!valid(card.url)) return
+                    webMode = false
+                    webDetail = false
                     selected = card
                     details.value = null
                     extras.value = null
                     magnetList.value = emptyList()
                     openSite(card.url)
                 }
-                BackHandler(loginMode.value || selected != null || tab != PageTab.HOME) {
+                fun openWeb(url: String) {
+                    if (!valid(url)) return
+                    webMode = true
+                    webAddress = url
+                    showFilters = false
+                    showSiteMenu = false
+                    showMoreActions = false
+                    if (browser.url != url) openSite(url)
+                }
+                fun nativePage(url: String) {
+                    val target = url.takeIf(::valid) ?: SITE
+                    val path = Uri.parse(target).path.orEmpty().trimEnd('/')
+                    webMode = false
+                    webDetail = false
+                    showFilters = false
+                    if (sameMoviePage(target, target)) {
+                        val info = details.value?.takeIf { sameMoviePage(it.url, target) }
+                        selected = MovieCard(target, info?.title ?: "影片详情",
+                            info?.code.orEmpty(), info?.cover.orEmpty())
+                    } else {
+                        selected = null
+                        tab = when {
+                            path.isBlank() -> PageTab.HOME
+                            path.startsWith("/rankings") -> PageTab.RANK
+                            else -> PageTab.LIST
+                        }
+                        showDirectory = path == "/tags" && Uri.parse(target).query.isNullOrEmpty()
+                    }
+                    if (browser.url != target) openSite(target)
+                }
+                LaunchedEffect(incomingLink) {
+                    incomingLink?.let { (_, url) ->
+                        if (loginMode.value) {
+                            loginMode.value = false
+                            browser.settings.userAgentString = desktopUserAgent(this@CatalogActivity)
+                        }
+                        nativePage(url)
+                    }
+                }
+                LaunchedEffect(currentUrl.value) { webAddress = currentUrl.value }
+                BackHandler(loginMode.value || webMode || selected != null || tab != PageTab.HOME) {
                     if (loginMode.value) {
                         finishLogin()
+                    } else if (webMode || webDetail) {
+                        nativePage(browser.url ?: currentUrl.value)
                     } else if (selected != null) {
                         selected = null
                         if (browser.canGoBack()) browser.goBack()
@@ -393,11 +447,16 @@ class CatalogActivity : ComponentActivity() {
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text(if (loginMode.value) "JavDB 账号登录" else if (selected == null) tab.title else "影片详情", fontWeight = FontWeight.Bold) },
+                            title = { Text(if (loginMode.value) "JavDB 账号登录" else if (webMode || webDetail) "网页浏览" else if (selected == null) tab.title else "影片详情", fontWeight = FontWeight.Bold) },
                             navigationIcon = {
                                 if (loginMode.value) IconButton(onClick = { finishLogin() }) {
                                     Icon(Icons.Default.ArrowBack, contentDescription = "返回 App")
-                                } else if (selected != null) IconButton(onClick = { selected = null }) {
+                                } else if (webMode || webDetail) IconButton(onClick = { nativePage(browser.url ?: currentUrl.value) }) {
+                                    Icon(Icons.Default.ArrowBack, contentDescription = "返回原生界面")
+                                } else if (selected != null) IconButton(onClick = {
+                                    selected = null
+                                    if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
+                                }) {
                                     Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                                 } else IconButton(onClick = { showSiteMenu = true }) {
                                     Icon(Icons.Default.Menu, contentDescription = "网站栏目")
@@ -405,16 +464,19 @@ class CatalogActivity : ComponentActivity() {
                             },
                             actions = {
                                 if (!loginMode.value) {
-                                    if (selected != null) IconButton(onClick = { webDetail = !webDetail }) {
+                                    if (webMode) IconButton(onClick = { nativePage(browser.url ?: currentUrl.value) }) {
+                                        Icon(Icons.Default.ViewAgenda, contentDescription = "原生显示")
+                                    }
+                                    if (selected != null && !webMode) IconButton(onClick = { if (webDetail) nativePage(browser.url ?: currentUrl.value) else webDetail = true }) {
                                         Icon(if (webDetail) Icons.Default.ViewAgenda else Icons.Default.Language,
                                             contentDescription = "切换网页显示")
                                     }
-                                    if (selected == null && (tab == PageTab.LIST || tab == PageTab.RANK || tab == PageTab.HOME)) {
+                                    if (!webMode && selected == null && (tab == PageTab.LIST || tab == PageTab.RANK || tab == PageTab.HOME)) {
                                         IconButton(onClick = { showFilters = true }) {
                                             Icon(Icons.Default.Tune, contentDescription = "分类筛选")
                                         }
                                     }
-                                    if (selected == null) IconButton(onClick = { tab = PageTab.SEARCH }) {
+                                    if (!webMode && selected == null) IconButton(onClick = { tab = PageTab.SEARCH }) {
                                         Icon(Icons.Default.Search, contentDescription = "搜索")
                                     }
                                     Box {
@@ -426,7 +488,7 @@ class CatalogActivity : ComponentActivity() {
                                                 onClick = { showMoreActions = false; openLogin() },
                                                 leadingIcon = { Icon(Icons.Default.AccountCircle, null) })
                                             DropdownMenuItem(text = { Text("浏览完整网页") },
-                                                onClick = { showMoreActions = false; openLegacy(currentUrl.value) },
+                                                onClick = { showMoreActions = false; openWeb(currentUrl.value) },
                                                 leadingIcon = { Icon(Icons.Default.OpenInBrowser, null) })
                                             DropdownMenuItem(text = { Text("刷新数据") },
                                                 onClick = { showMoreActions = false; browser.reload() },
@@ -441,7 +503,7 @@ class CatalogActivity : ComponentActivity() {
                         )
                     },
                     bottomBar = {
-                        if (!loginMode.value && selected == null) NavigationBar(modifier = Modifier.height(64.dp)) {
+                        if (!loginMode.value && !webMode && selected == null) NavigationBar(modifier = Modifier.height(64.dp)) {
                             PageTab.entries.filter { it != PageTab.SEARCH }.forEach { item ->
                                 NavigationBarItem(
                                     selected = tab == item,
@@ -478,10 +540,28 @@ class CatalogActivity : ComponentActivity() {
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)) {
                         if (loading.value) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (webMode && !loginMode.value) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { if (browser.canGoBack()) browser.goBack() }) {
+                                    Icon(Icons.Default.ChevronLeft, "网页后退")
+                                }
+                                IconButton(onClick = { if (browser.canGoForward()) browser.goForward() }) {
+                                    Icon(Icons.Default.ChevronRight, "网页前进")
+                                }
+                                OutlinedTextField(webAddress, { webAddress = it }, singleLine = true,
+                                    modifier = Modifier.weight(1f), label = { Text("网址") })
+                                TextButton(onClick = {
+                                    val value = webAddress.trim()
+                                    openWeb(if (valid(value)) value else SITE + "search?q=" + Uri.encode(value))
+                                }, enabled = webAddress.isNotBlank()) { Text("前往") }
+                                IconButton(onClick = { browser.reload() }) { Icon(Icons.Default.Refresh, "刷新") }
+                            }
+                        }
                         // One persistent WebView keeps login cookies and performs only user-driven page loading.
                         AndroidView(
                             factory = { browser },
-                            modifier = if (loginMode.value || selected != null && webDetail)
+                            modifier = if (loginMode.value || webMode || selected != null && webDetail)
                                 Modifier.fillMaxWidth().weight(1f)
                             else Modifier.fillMaxWidth().height(1.dp)
                         )
@@ -499,7 +579,7 @@ class CatalogActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                        } else if (selected != null && webDetail) {
+                        } else if (webMode || selected != null && webDetail) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val url = currentUrl.value
@@ -514,6 +594,13 @@ class CatalogActivity : ComponentActivity() {
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (saved) "已收藏" else "收藏")
                                 }
+                                OutlinedButton(onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, url)
+                                    }
+                                    startActivity(Intent.createChooser(share, "分享"))
+                                }, enabled = valid(url)) { Text("分享") }
                                 Button(onClick = { showMagnets = true }, modifier = Modifier.weight(1f)) {
                                     Icon(Icons.Default.Link, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
@@ -538,7 +625,7 @@ class CatalogActivity : ComponentActivity() {
                                     savedPages.value = store.pages("bookmarks")
                                 },
                                 onMagnets = { showMagnets = true },
-                                onWebsite = { url -> if (valid(url)) openLegacy(url) },
+                                onWebsite = { url -> if (valid(url)) openWeb(url) },
                                 onCategory = { url -> openCategory(url) },
                                 onRelated = { card -> openMovie(card) }
                             )
@@ -688,7 +775,8 @@ class CatalogActivity : ComponentActivity() {
                                         ListItem(headlineContent = { Text(item.title) },
                                             supportingContent = { Text(item.url, maxLines = 1) },
                                             modifier = Modifier.clickable {
-                                                openMovie(MovieCard(item.url, item.title, "", ""))
+                                                if (sameMoviePage(item.url, item.url)) openMovie(MovieCard(item.url, item.title, "", ""))
+                                                else openCategory(item.url)
                                             })
                                     }
                                 }
@@ -708,6 +796,20 @@ class CatalogActivity : ComponentActivity() {
                                             modifier = Modifier.clickable { openLogin() }
                                         )
                                     }
+                                    item {
+                                        ListItem(headlineContent = { Text("版本信息") },
+                                            supportingContent = { Text(BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_BRANCH + " · " + BuildConfig.BUILD_REVISION) })
+                                    }
+                                    item {
+                                        ListItem(headlineContent = { Text("清除网页缓存") },
+                                            modifier = Modifier.clickable { browser.clearCache(true) })
+                                        ListItem(headlineContent = { Text("清除分类缓存") },
+                                            modifier = Modifier.clickable {
+                                                navigation.value = null
+                                                navPrefs.edit().remove("sections_v1").apply()
+                                                browser.reload()
+                                            })
+                                    }
                                     item { Text("磁力库 · " + savedMagnets.value.size, style = MaterialTheme.typography.titleLarge) }
                                     items(savedMagnets.value) { item ->
                                         ListItem(headlineContent = { Text(item.label, maxLines = 2) },
@@ -720,7 +822,7 @@ class CatalogActivity : ComponentActivity() {
                                     item { Text("浏览历史", style = MaterialTheme.typography.titleLarge) }
                                     items(visits.value.take(30)) { item ->
                                         ListItem(headlineContent = { Text(item.title, maxLines = 1) },
-                                            modifier = Modifier.clickable { openLegacy(item.url) })
+                                            modifier = Modifier.clickable { openWeb(item.url) })
                                     }
                                 }
                             }
@@ -753,7 +855,7 @@ class CatalogActivity : ComponentActivity() {
                             }
                             Button(onClick = {
                                 showFilters = false
-                                openLegacy(currentUrl.value)
+                                openWeb(currentUrl.value)
                             }, modifier = Modifier.fillMaxWidth()) { Text("在网站查看全部筛选项") }
                             Spacer(Modifier.height(12.dp))
                         }

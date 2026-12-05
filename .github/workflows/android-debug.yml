@@ -28,11 +28,13 @@ jobs:
         run: |
           node tests/extractors.test.cjs
           for file in app/src/main/assets/*.js; do node --check "$file"; done
+      - name: Identify build
+        run: echo "SHORT_SHA=${GITHUB_SHA:0:8}" >> "$GITHUB_ENV"
       - name: Build Debug and run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JavCatalog-Android-Debug
+          name: YJavDB-${{ github.ref_name }}-${{ env.SHORT_SHA }}-Debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
