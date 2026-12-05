@@ -49,8 +49,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import org.json.JSONArray
 import java.net.URI
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
 
 private const val SITE = "https://javdb.com/"
+private val homeListPaths = setOf("", "/", "/censored", "/uncensored", "/western", "/fc2", "/anime")
 
 private fun desktopUserAgent(context: android.content.Context): String =
     WebSettings.getDefaultUserAgent(context)
@@ -111,6 +114,7 @@ class CatalogActivity : ComponentActivity() {
         val pagination = mutableStateOf<SitePagination?>(null)
         var failedMainFrame = false
         var parseSequence = 0
+        var homeOptionsSequence = 0
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val navigation = mutableStateOf<SiteNavigation?>(runCatching {
             navPrefs.getString("sections_v3", null)?.let { SiteNavigation.parse(it) }
@@ -150,7 +154,7 @@ class CatalogActivity : ComponentActivity() {
         }
         fun exportStructureReport() {
             val url = browser.url ?: return
-            if (!valid(url) || loading.value || loginMode.value || pendingStructureReport != null) {
+            if (!valid(url) || loading.value || loginMode.value || failedMainFrame || pendingStructureReport != null) {
                 android.widget.Toast.makeText(this, "请先打开并加载普通网页", android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
@@ -171,6 +175,26 @@ class CatalogActivity : ComponentActivity() {
                 report.put("recognizedSorting", homeOptions.value?.takeIf { it.url == url }?.sorting?.size ?: 0)
                 pendingStructureReport = report.toString(2)
                 saveStructureReport.launch("YJavDB-page-structure-" + System.currentTimeMillis() + ".json")
+            }
+        }
+        fun refreshHomeOptions() {
+            val url = browser.url ?: return
+            if (!valid(url) || loading.value || loginMode.value || failedMainFrame ||
+                isDestroyed || isFinishing || url != currentUrl.value ||
+                Uri.parse(url).path.orEmpty().trimEnd('/') !in homeListPaths) return
+            val request = generation
+            val sequence = ++homeOptionsSequence
+            browser.evaluateJavascript(homeOptionsJs) { value ->
+                if (request != generation || sequence != homeOptionsSequence || failedMainFrame ||
+                    browser.url != url || loginMode.value || isDestroyed || isFinishing) return@evaluateJavascript
+                val raw = decode(value) ?: return@evaluateJavascript
+                val parsed = runCatching { HomeOptions.parse(raw) }.getOrNull()
+                    ?.takeIf { it.url == url } ?: return@evaluateJavascript
+                homeOptions.value = parsed.copy(
+                    tabs = parsed.tabs.filter { valid(it.url) },
+                    filters = parsed.filters.filter { valid(it.url) },
+                    sorting = parsed.sorting.filter { valid(it.url) }
+                )
             }
         }
         fun parsePage() {
@@ -213,21 +237,6 @@ class CatalogActivity : ComponentActivity() {
                                 if (parsed.groups.isNotEmpty()) filterCache.put(url, parsed)
                             }
                             android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}, depth=${parsed.groups.maxOfOrNull { it.path.size } ?: 0}")
-                        }
-                    }
-                }
-            }
-            browser.evaluateJavascript(homeOptionsJs) { value ->
-                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
-                    decode(value)?.let { raw ->
-                        runCatching { HomeOptions.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let { parsed ->
-                            homeOptions.value = parsed.copy(
-                                tabs = parsed.tabs.filter { valid(it.url) },
-                                filters = parsed.filters.filter { valid(it.url) },
-                                sorting = parsed.sorting.filter { valid(it.url) })
-                            android.util.Log.d("YJavDB", "Home options: tabs=" + parsed.tabs.size +
-                                ", filters=" + parsed.filters.size + ", sorting=" + parsed.sorting.size +
-                                ", unknown=" + parsed.unrecognized)
                         }
                     }
                 }
@@ -356,6 +365,7 @@ class CatalogActivity : ComponentActivity() {
                     if (failedMainFrame) return
                     if (loginMode.value) return
                     detailStatus.value = "网页加载完成，正在解析桌面详情..."
+                    refreshHomeOptions()
                     parsePage()
                     val expectedUrl = url
                     val expectedGeneration = generation
@@ -419,6 +429,13 @@ class CatalogActivity : ComponentActivity() {
                 var webAddress by remember { mutableStateOf("") }
                 var showMagnets by remember { mutableStateOf(false) }
                 var showFilters by remember { mutableStateOf(false) }
+                LaunchedEffect(tab, webMode, selected, loginMode.value, currentUrl.value) {
+                    if (tab != PageTab.HOME || webMode || selected != null || loginMode.value) return@LaunchedEffect
+                    while (true) {
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refreshHomeOptions()
+                        delay(1_500)
+                    }
+                }
                 fun openCategory(url: String) {
                     if (!valid(url)) return
                     selected = null
@@ -428,7 +445,7 @@ class CatalogActivity : ComponentActivity() {
                     val route = Uri.parse(url).path.orEmpty().trimEnd('/')
                     tab = when {
                         route.startsWith("/rankings") -> PageTab.RANK
-                        route == "/" || route.isBlank() -> PageTab.HOME
+                        route in homeListPaths -> PageTab.HOME
                         else -> PageTab.LIST
                     }
                     showDirectory = route == "/tags" && Uri.parse(url).query.isNullOrEmpty()
@@ -483,7 +500,7 @@ class CatalogActivity : ComponentActivity() {
                     } else {
                         selected = null
                         tab = when {
-                            path.isBlank() -> PageTab.HOME
+                            path in homeListPaths -> PageTab.HOME
                             path.startsWith("/rankings") -> PageTab.RANK
                             else -> PageTab.LIST
                         }
@@ -753,6 +770,7 @@ class CatalogActivity : ComponentActivity() {
                                             },
                                             onMenu = { showSiteMenu = true },
                                             onAllOptions = { showFilters = true },
+                                            onWebOptions = { openWeb(currentUrl.value) },
                                             mobilePage = mobilePage,
                                             onMobilePage = {
                                                 if (mobilePage != it && !loading.value) {

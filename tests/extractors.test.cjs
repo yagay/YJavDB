@@ -465,3 +465,34 @@ assert.ok(!JSON.stringify(diagnostic).includes('privateSearch'));
 assert.ok(!JSON.stringify(diagnostic).includes('SECRET'));
 assert.ok(run('diagnose_page_structure.js',{},'https://javdb.com/login').excluded);
 console.log('PASS: page structure diagnostics exclude private controls and parameter values');
+const categoryGroup = {}, alternateGroup = {};
+const scopedHomeNode = (title, href, group, container) => {
+  const node = homeNode(title, href, group);
+  const closest = node.closest;
+  node.closest = selector => selector === '.tabs,[role="tablist"]' && group === 'tab'
+    ? container : closest(selector);
+  node.parentElement = container;
+  return node;
+};
+const liveShape = run('extract_home_options.js', {
+  querySelectorAll: () => [
+    scopedHomeNode('All', '/', 'tab', categoryGroup),
+    scopedHomeNode('Category', '/censored', 'tab', categoryGroup),
+    scopedHomeNode('Other group', '/western', 'tab', alternateGroup),
+    scopedHomeNode('Sign in', '/login', 'tab', categoryGroup),
+    scopedHomeNode('Off origin', 'https://javdb.com:444/anime', 'tab', categoryGroup),
+    scopedHomeNode('Date 排序', '/?order=date', 'filter', {}),
+    scopedHomeNode('Filter', 'javascript:;', 'filter', {}),
+    scopedHomeNode('Size', '/?layout=large', 'filter', {}),
+    scopedHomeNode('Filter A', '/?status=a', 'filter', categoryGroup),
+    scopedHomeNode('Filter B', '/?status=b', 'filter', alternateGroup)
+  ]
+}, 'https://javdb.com/');
+assert.deepEqual(liveShape.tabs.map(item => item.title), ['All','Category','Other group']);
+assert.equal(liveShape.tabs[0].group, liveShape.tabs[1].group);
+assert.notEqual(liveShape.tabs[0].group, liveShape.tabs[2].group);
+assert.deepEqual(liveShape.sorting.map(item => item.title), ['Date 排序']);
+assert.deepEqual(liveShape.filters.map(item => item.title), ['Filter A','Filter B']);
+assert.notEqual(liveShape.filters[0].group, liveShape.filters[1].group);
+assert.equal(liveShape.unrecognized, 1);
+console.log('PASS: public list routes, DOM grouping and web-only actions');

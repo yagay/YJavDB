@@ -2,7 +2,7 @@ package com.yagay.yjavdb
 
 import org.json.JSONObject
 
-data class HomeOption(val title: String, val url: String, val selected: Boolean)
+data class HomeOption(val title: String, val url: String, val selected: Boolean, val group: Int = 0)
 data class HomeOptions(val url: String, val tabs: List<HomeOption>, val filters: List<HomeOption>,
     val sorting: List<HomeOption>, val unrecognized: Int) {
     companion object {
@@ -15,9 +15,9 @@ data class HomeOptions(val url: String, val tabs: List<HomeOption>, val filters:
                         val item = items.optJSONObject(i) ?: continue
                         val title = item.optString("title")
                         val url = item.optString("url")
-                        if (title.isNotBlank() && url.isNotBlank()) add(HomeOption(title,url,item.optBoolean("selected")))
+                        if (title.isNotBlank() && url.isNotBlank()) add(HomeOption(title,url,item.optBoolean("selected"),item.optInt("group")))
                     }
-                }.distinctBy { it.title to it.url }
+                }.distinctBy { Triple(it.group, it.title, it.url) }
             }
             return HomeOptions(json.optString("url"),read("tabs"),read("filters"),read("sorting"),json.optInt("unrecognized"))
         }

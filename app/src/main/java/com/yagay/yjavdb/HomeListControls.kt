@@ -18,26 +18,24 @@ internal fun HomeListControls(
     expanded: Boolean, onExpand: (Boolean) -> Unit,
     largeCover: Boolean, onCover: (Boolean) -> Unit,
     onOpen: (String) -> Unit, onMenu: () -> Unit, onAllOptions: () -> Unit,
-    mobilePage: Boolean, onMobilePage: (Boolean) -> Unit
+    mobilePage: Boolean, onMobilePage: (Boolean) -> Unit, onWebOptions: () -> Unit
 ) {
     val tabs = options?.tabs.orEmpty()
     val filters = options?.filters.orEmpty().ifEmpty {
         fallback?.groups.orEmpty().filter { it.role == GroupRole.FILTER }
-            .flatMap { it.links }.map { HomeOption(it.title,it.url,it.selected) }.distinctBy { it.title to it.url }
+            .flatMapIndexed { index, group -> group.links.map { HomeOption(it.title,it.url,it.selected,index) } }
     }
     val sorting = options?.sorting.orEmpty().ifEmpty {
         fallback?.groups.orEmpty().filter { it.role == GroupRole.SORT }
-            .flatMap { it.links }.map { HomeOption(it.title,it.url,it.selected) }.distinctBy { it.title to it.url }
+            .flatMapIndexed { index, group -> group.links.map { HomeOption(it.title,it.url,it.selected,index) } }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                tabs.forEach { option ->
-                    FilterChip(selected = option.selected, enabled = !loading,
-                        onClick = { onOpen(option.url) }, label = { Text(option.title, maxLines = 1) })
-                }
+            Column(Modifier.weight(1f)) {
                 if (tabs.isEmpty()) Text("首页", modifier = Modifier.padding(8.dp))
+                tabs.groupBy { it.group }.values.forEach { group ->
+                    HomeOptionRow(group, loading, onOpen)
+                }
             }
             IconButton(onClick = onMenu) { Icon(Icons.Default.MoreHoriz, "网站栏目") }
         }
@@ -49,13 +47,8 @@ internal fun HomeListControls(
             TextButton(onClick = onAllOptions) { Text("全部选项") }
         }
         if (expanded) {
-            // Compact horizontal rows stay within the visible list viewport.
-            if (filters.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                filters.forEach { option ->
-                    FilterChip(selected = option.selected, enabled = !loading,
-                        onClick = { onOpen(option.url) }, label = { Text(option.title, maxLines = 1) })
-                }
+            filters.groupBy { it.group }.values.forEach { group ->
+                HomeOptionRow(group, loading, onOpen)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -65,14 +58,30 @@ internal fun HomeListControls(
                 FilterChip(selected = mobilePage, enabled = !loading, onClick = { onMobilePage(!mobilePage) },
                     label = { Text(if (mobilePage) "移动网页" else "桌面网页") })
             }
-            if (sorting.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                sorting.forEach { option ->
-                    FilterChip(selected = option.selected, enabled = !loading,
-                        onClick = { onOpen(option.url) }, label = { Text(option.title) })
-                }
+            sorting.groupBy { it.group }.values.forEach { group ->
+                HomeOptionRow(group, loading, onOpen)
+            }
+            if ((options?.unrecognized ?: 0) > 0) {
+                TextButton(enabled = !loading, onClick = onWebOptions) { Text("在网页操作其他选项") }
             }
         }
-        HorizontalDivider()
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun HomeOptionRow(options: List<HomeOption>, loading: Boolean, onOpen: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        options.forEach { option ->
+            FilterChip(
+                selected = option.selected,
+                enabled = !loading,
+                onClick = { onOpen(option.url) },
+                label = { Text(option.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            )
+        }
     }
 }
