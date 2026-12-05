@@ -112,8 +112,12 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
     }
-    fun scanFresh(url: String, hours: Int, negativeHours: Int): Boolean =
-        mutable.value.observations[workKey(url)]?.fresh(System.currentTimeMillis(),hours,negativeHours) == true
+    fun scanFresh(url: String, hours: Int, negativeHours: Int): Boolean {
+        val key = workKey(url) ?: return false
+        val state = mutable.value
+        return ResourceScanPolicy.observationFresh(state.works[key]?.ltx?.isNotEmpty() == true,
+            state.observations[key],System.currentTimeMillis(),hours,negativeHours)
+    }
     fun clearScanObservations() = work("clear_observations") {
         store.clearObservations()
         mutable.value = mutable.value.copy(observations = emptyMap())

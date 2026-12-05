@@ -31,8 +31,9 @@ internal class ResourcePreviewController(private val context: Context,
     private val prefs = context.getSharedPreferences("resource_scan_settings", Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(ResourceScanSettings(
         runCatching { ResourceScanMode.valueOf(prefs.getString("mode","VISIBLE").orEmpty()) }.getOrDefault(ResourceScanMode.VISIBLE),
-        prefs.getInt("hours",24).takeIf { it in ResourceScanSettings.hours } ?: 24,
-        prefs.getInt("negative_hours",24).takeIf { it in ResourceScanSettings.hours } ?: 24))
+        prefs.getInt("hours",24).takeIf { it in ResourceScanSettings.positiveHours } ?: 24,
+        prefs.getInt("negative_hours",24).takeIf { it in ResourceScanSettings.hours } ?: 24,
+        prefs.getBoolean("detail_only",false)))
     val settings = mutable.asStateFlow()
     private val mutableStatus = MutableStateFlow(ResourceScanStatus.IDLE)
     val status = mutableStatus.asStateFlow()
@@ -62,7 +63,7 @@ internal class ResourcePreviewController(private val context: Context,
         }
     }
     fun submitViewport(owner: Any, agent: String, urls: List<String>, manual: Boolean = false) {
-        if (!inLogin && settings.value.mode != ResourceScanMode.CACHE &&
+        if (!inLogin && settings.value.listEnabled &&
             (manual == (settings.value.mode == ResourceScanMode.MANUAL))) queue.submit(owner,agent,urls,manual)
     }
     fun restrictViewport(owner: Any, urls: List<String>) = queue.restrict(owner,urls)
@@ -77,8 +78,8 @@ internal class ResourcePreviewController(private val context: Context,
         val previous = mutable.value
         mutable.value = value
         if (previous != value) { queue.clear(); epoch.value++ }
-        prefs.edit().putString("mode",value.mode.name).putInt("hours",value.ttlHours).putInt("negative_hours",value.negativeTtlHours).apply()
-        diagnostics.event("preview_settings","mode" to value.mode.ordinal,"hours" to value.ttlHours,"negativeHours" to value.negativeTtlHours)
+        prefs.edit().putString("mode",value.mode.name).putInt("hours",value.ttlHours).putInt("negative_hours",value.negativeTtlHours).putBoolean("detail_only",value.detailOnly).apply()
+        diagnostics.event("preview_settings","mode" to value.mode.ordinal,"hours" to value.ttlHours,"negativeHours" to value.negativeTtlHours,"detailOnly" to value.detailOnly.asLog())
     }
     fun accountChanged() {
         queue.clear()
@@ -105,7 +106,7 @@ internal class ResourcePreviewController(private val context: Context,
         val config = settings.value
         val agent = request.agent
         fun stillVisible(url: String) = !inLogin && queue.contains(request,url)
-        if (config.mode == ResourceScanMode.CACHE || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@withLock
+        if (!config.listEnabled || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@withLock
         if (loginPaused) { mutableStatus.value = ResourceScanStatus.LOGIN; return@withLock }
         if (System.currentTimeMillis() < pausedUntil) { mutableStatus.value = ResourceScanStatus.PAUSED; return@withLock }
         if (!repository.prepareScan()) return@withLock

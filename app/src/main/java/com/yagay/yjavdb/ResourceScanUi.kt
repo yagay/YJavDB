@@ -25,7 +25,7 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
         (item.key as? String)?.takeIf { it in currentCards }
     }
     LaunchedEffect(controller,owner,active,settings) {
-        if (!active || settings.mode == ResourceScanMode.CACHE) {
+        if (!active || !settings.listEnabled) {
             controller.detachViewport(owner)
             return@LaunchedEffect
         }
@@ -46,7 +46,7 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
                 }
         } finally { controller.detachViewport(owner) }
     }
-    if (settings.mode != ResourceScanMode.CACHE) {
+    if (settings.listEnabled) {
         // Keep the grid viewport stable while scan state changes: a height change
         // would change visibleItemsInfo and cancel the running request.
         Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -70,19 +70,24 @@ internal fun ResourceScanSettingsPanel(controller: ResourcePreviewController) {
     var confirm by remember { mutableStateOf(false) }
     Text("优先轻量读取，可见条目按需检测。遇到网站限制立即暂停。",
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+    ListItem(headlineContent = { Text("仅进入详情页时检测") },
+        supportingContent = { Text("开启后关闭列表检测，进入详情页时更新标记；已有标记仍然显示。") },
+        trailingContent = { Switch(checked = settings.detailOnly,
+            onCheckedChange = { controller.update(settings.copy(detailOnly = it)) }) })
     ResourceScanMode.entries.forEach { mode ->
         ListItem(headlineContent = { Text(mode.label) },
             leadingContent = { RadioButton(selected = settings.mode == mode,
+                enabled = !settings.detailOnly,
                 onClick = { controller.update(settings.copy(mode = mode)) }) })
     }
     Text("已确认标记的检测缓存有效期", modifier = Modifier.padding(start = 16.dp, top = 8.dp),
         style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ResourceScanSettings.hours.forEach { hours ->
+        ResourceScanSettings.positiveHours.forEach { hours ->
             FilterChip(selected = settings.ttlHours == hours,
                 onClick = { controller.update(settings.copy(ttlHours = hours)) },
-                label = { Text(if (hours < 24) "${hours}h" else "${hours/24}d") })
+                label = { Text(ResourceScanSettings.ttlLabel(hours)) })
         }
     }
     Text("已读取但未发现标记的缓存有效期", modifier = Modifier.padding(start = 16.dp, top = 8.dp),
@@ -94,12 +99,12 @@ internal fun ResourceScanSettingsPanel(controller: ResourcePreviewController) {
         ResourceScanSettings.hours.forEach { hours ->
             FilterChip(selected = settings.negativeTtlHours == hours,
                 onClick = { controller.update(settings.copy(negativeTtlHours = hours)) },
-                label = { Text(if (hours < 24) "${hours}h" else "${hours/24}d") })
+                label = { Text(ResourceScanSettings.ttlLabel(hours)) })
         }
     }
     TextButton(onClick = { confirm = true }) { Text("清除检测时间缓存") }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清除检测时间缓存？") },
-        text = { Text("已有封面标记和收藏不会删除。之后重新检测可见条目。") },
+        text = { Text("已有封面标记和收藏不会删除。永久有效的已确认标记仍然有效；其他记录按检测模式重新读取。") },
         confirmButton = { TextButton(onClick = { controller.clearTimestamps(); confirm = false }) { Text("清除") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 }

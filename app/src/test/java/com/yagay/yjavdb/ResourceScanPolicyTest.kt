@@ -77,4 +77,23 @@ class ResourceScanPolicyTest {
         queue.submit(owner,"agent",listOf(b),manual=true)
         assertTrue(queue.state.value!!.revision > revision)
     }
+    @Test fun permanentConfirmedEvidenceSurvivesObservationPruning() {
+        val now = 2_000_000_000L
+        val permanent = ResourceScanSettings.PERMANENT
+        assertTrue(ResourceScanPolicy.observationFresh(true,null,now,permanent,24))
+        assertFalse(ResourceScanPolicy.observationFresh(true,null,now,24,24))
+        assertFalse(ResourceScanPolicy.observationFresh(false,null,now,permanent,24))
+        val old = ResourceObservation(now-48*3_600_000L,false)
+        assertFalse(ResourceScanPolicy.observationFresh(false,old,now,permanent,24))
+        assertFalse(old.fresh(now,permanent,permanent))
+    }
+    @Test fun detailOnlyOverridesListModeWithoutChangingPreviousChoice() {
+        val original = ResourceScanSettings(mode = ResourceScanMode.MANUAL)
+        assertTrue(original.listEnabled)
+        val detail = original.copy(detailOnly = true)
+        assertFalse(detail.listEnabled)
+        assertEquals(ResourceScanMode.MANUAL,detail.mode)
+        assertTrue(detail.copy(detailOnly = false).listEnabled)
+        assertFalse(ResourceScanSettings(mode=ResourceScanMode.CACHE).listEnabled)
+    }
 }

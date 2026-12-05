@@ -89,7 +89,8 @@ class CatalogActivity : ComponentActivity() {
         val web = CatalogWebController(this, lifecycleScope, model,
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value }, diagnostics, session,
             onSnapshot = { snapshot ->
-                if (snapshot.kind == PageKind.DETAIL || snapshot.listing?.observedResources?.isNotEmpty() == true) repository.observe(snapshot)
+                if (snapshot.kind == PageKind.DETAIL ||
+                    (!preview.settings.value.detailOnly && snapshot.listing?.observedResources?.isNotEmpty() == true)) repository.observe(snapshot)
                 model.state.value.navigation?.let {
                     val raw = it.toJson()
                     if (navPrefs.getString("sections_v4", null) != raw)
