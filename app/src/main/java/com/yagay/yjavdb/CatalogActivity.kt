@@ -181,23 +181,24 @@ class CatalogActivity : ComponentActivity() {
                 val hideOwned = linked.settings.hideOwned
                 val resourceState = ResourceState(db.works, if (link115) linked.mirror else Y115Snapshot())
                 CompositionLocalProvider(LocalResourceState provides resourceState) {
-                var tab by rememberSaveable { mutableStateOf(PageTab.HOME) }
+                val ui = rememberSaveable(saver = CatalogUiState.Saver) { CatalogUiState() }
+                var tab by ui.tab
                 val gridStates = remember { PageCache<LazyGridState>() }
                 var coverColumns by remember { mutableIntStateOf(listPrefs.getInt("cover_columns", if (listPrefs.getBoolean("large_cover", false)) 1 else 3).coerceIn(1, 3)) }
                 var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
-                var showSiteMenu by remember { mutableStateOf(false) }
+                var showSiteMenu by ui.showSiteMenu
                 val siteExpansion = rememberSectionExpansion()
                 val filterExpansion = rememberSectionExpansion()
                 val tagPageScroll = rememberLazyListState()
                 val filterSheetScroll = rememberLazyListState()
-                var showDirectory by rememberSaveable { mutableStateOf(true) }
-                var search by rememberSaveable { mutableStateOf("") }
-                var selected by remember { mutableStateOf<MovieCard?>(null) }
-                var webDetail by rememberSaveable { mutableStateOf(false) }
-                var webMode by rememberSaveable { mutableStateOf(false) }
-                var webAddress by remember { mutableStateOf("") }
-                var showMagnets by remember { mutableStateOf(false) }
-                var showFilters by remember { mutableStateOf(false) }
+                var showDirectory by ui.showDirectory
+                var search by ui.search
+                var selected by ui.selected
+                var webDetail by ui.webDetail
+                var webMode by ui.webMode
+                var webAddress by ui.webAddress
+                var showMagnets by ui.showMagnets
+                var showFilters by ui.showFilters
                 LaunchedEffect(tab, webMode, selected, loginMode.value, page.url) {
                     if (tab != PageTab.HOME || webMode || selected != null || loginMode.value) return@LaunchedEffect
                     while (true) {
@@ -207,15 +208,11 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun showNativeRoute(url: String, resetDirectory: Boolean = false) {
                     val decision = resolveNativeRoute(url, tab, showDirectory, selected, page.snapshot?.details, resetDirectory)
-                    selected = decision.selected
-                    tab = decision.tab
-                    showDirectory = decision.showDirectory
+                    ui.applyRoute(decision)
                 }
                 fun openCategory(url: String) {
                     if (!valid(url)) return
-                    webMode = false
-                    webDetail = false
-                    showFilters = false
+                    ui.enterNative()
                     showNativeRoute(url, resetDirectory = true)
                     openSite(url)
                 }
@@ -233,25 +230,19 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun openMovie(card: MovieCard) {
                     if (!valid(card.url)) return
-                    webMode = false
-                    webDetail = false
+                    ui.enterNative()
                     selected = card
                     repository.remember(card)
                     openSite(card.url)
                 }
                 fun openWeb(url: String) {
                     if (!valid(url)) return
-                    webMode = true
-                    webAddress = url
-                    showFilters = false
-                    showSiteMenu = false
+                    ui.enterWebsite(url)
                     if (browser.url != url) openSite(url)
                 }
                 fun nativePage(url: String) {
                     val target = url.takeIf(::valid) ?: SITE
-                    webMode = false
-                    webDetail = false
-                    showFilters = false
+                    ui.enterNative()
                     if (!page.loading || browser.url != target) {
                         showNativeRoute(target, resetDirectory = target != page.url)
                     }
@@ -269,7 +260,9 @@ class CatalogActivity : ComponentActivity() {
                         nativePage(url)
                     }
                 }
-                LaunchedEffect(page.url) { webAddress = page.url }
+                LaunchedEffect(page.url) {
+                    ui.onRouteChanged(page.url)
+                }
                 LaunchedEffect(page.url, page.loading, webMode, webDetail, loginMode.value) {
                     if (!page.loading && !webMode && !webDetail && !loginMode.value &&
                         (selected != null || tab != PageTab.SAVED && tab != PageTab.MINE && tab != PageTab.SEARCH) &&
@@ -300,14 +293,14 @@ class CatalogActivity : ComponentActivity() {
                             page.rendererGone, page.loading, onRestore = web::reload, onFinishLogin = ::finishLogin,
                             onNative = { nativePage(browser.url ?: page.url) }, onBack = ::goBackInSite,
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { webDetail = true },
-                            onFilter = { showFilters = true }, onSearch = { tab = PageTab.SEARCH },
+                            onFilter = { showFilters = true }, onSearch = { ui.selectTab(PageTab.SEARCH) },
                             onLogin = ::openLogin, onWeb = { openWeb(page.url) }, onDiagnostics = ::exportStructureReport,
                             onRefresh = web::reload, onMagnets = { showMagnets = true })
                     },
                     bottomBar = {
                         if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
                             CatalogBottomBar(tab) { item ->
-                                tab = item
+                                ui.selectTab(item)
                                 when (item) {
                                     PageTab.HOME -> openSite(SITE)
                                     PageTab.LIST -> { showDirectory = true; openSite(SITE + "tags") }
@@ -320,22 +313,10 @@ class CatalogActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().padding(insets)) {
                         if (page.loading && !loginMode.value) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (!page.rendererGone && (webMode || webDetail) && !loginMode.value) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(enabled = page.canGoBack, onClick = { browser.goBack() }) {
-                                    Icon(Icons.Default.ChevronLeft, "网页后退")
-                                }
-                                IconButton(enabled = page.canGoForward, onClick = { browser.goForward() }) {
-                                    Icon(Icons.Default.ChevronRight, "网页前进")
-                                }
-                                OutlinedTextField(webAddress, { webAddress = it }, singleLine = true,
-                                    modifier = Modifier.weight(1f), label = { Text("网址") })
-                                TextButton(onClick = {
-                                    val value = webAddress.trim()
-                                    openWeb(if (valid(value)) value else SITE + "search?q=" + Uri.encode(value))
-                                }, enabled = webAddress.isNotBlank()) { Text("前往") }
-                                IconButton(onClick = { browser.reload() }) { Icon(Icons.Default.Refresh, "刷新") }
-                            }
+                            CatalogBrowserBar(webAddress, { webAddress = it }, page.canGoBack, page.canGoForward,
+                                onBack = { browser.goBack() }, onForward = { browser.goForward() },
+                                onNavigate = { value -> openWeb(if (valid(value)) value else SITE + "search?q=" + Uri.encode(value)) },
+                                onRefresh = web::reload)
                         }
                         // One persistent WebView keeps login cookies and performs only user-driven page loading.
                         if (!page.rendererGone) AndroidView(
@@ -408,18 +389,10 @@ class CatalogActivity : ComponentActivity() {
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
                                 onImageFailure = { diagnostics.event("image_failed") })
-                            PageTab.SEARCH -> Column(Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedTextField(search, { search = it }, singleLine = true,
-                                    label = { Text("番号 / 演员 / 关键词") }, modifier = Modifier.fillMaxWidth())
-                                Button(onClick = {
-                                    if (search.isNotBlank()) {
-                                        openSite(SITE.trimEnd('/') + "/search?q=" + Uri.encode(search.trim()))
-                                        showDirectory = false
-                                        tab = PageTab.LIST
-                                    }
-                                }, modifier = Modifier.fillMaxWidth()) { Text("搜索") }
-                                Text("使用网站自身的搜索结果，不执行后台批量抓取。")
+                            PageTab.SEARCH -> CatalogSearchScreen(search, { search = it }) { value ->
+                                ui.selectTab(PageTab.LIST)
+                                showDirectory = false
+                                openSite(SITE.trimEnd('/') + "/search?q=" + Uri.encode(value))
                             }
                             PageTab.SAVED -> {
                                 LaunchedEffect(tab) { repository.refresh() }

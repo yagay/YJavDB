@@ -31,8 +31,7 @@ internal fun CatalogTopBar(tab: PageTab, login: Boolean, webMode: Boolean, webDe
         },
         actions = {
             if (!login && !rendererGone) {
-                if (webMode) IconButton(onClick = onNative) { Icon(Icons.Default.ViewAgenda, "原生显示") }
-                if (detail && !webMode) IconButton(onClick = if (webDetail) onNative else onToggleWebDetail) {
+                if (detail && !webMode && !webDetail) IconButton(onClick = if (webDetail) onNative else onToggleWebDetail) {
                     Icon(if (webDetail) Icons.Default.ViewAgenda else Icons.Default.Language, "切换网页显示")
                 }
                 if (!webMode && !detail && tab in setOf(PageTab.HOME, PageTab.LIST, PageTab.RANK))
@@ -59,7 +58,7 @@ internal fun CatalogTopBar(tab: PageTab, login: Boolean, webMode: Boolean, webDe
 
 @Composable
 internal fun CatalogBottomBar(tab: PageTab, onSelect: (PageTab) -> Unit) {
-    NavigationBar(modifier = Modifier.height(64.dp)) {
+    NavigationBar {
         PageTab.entries.filter { it != PageTab.SEARCH }.forEach { item ->
             NavigationBarItem(selected = tab == item, onClick = { onSelect(item) },
                 icon = { Icon(when (item) {

@@ -127,3 +127,7 @@ CatalogBrowseScreen, CatalogFilterSheet and CatalogSettingsScreen own their UI r
 ### Lazy category rendering and migration checks
 
 Category menus and filter sheets use individually keyed lazy rows, rather than composing every expanded option in a single item. CatalogBars and CatalogRoutes isolate the app shell and native route decisions. Robolectric tests exercise SQLite schema 1 to 2 upgrade and legacy evidence migration; pure JVM tests cover large category groups and route selection.
+
+### Presentation state and shared input controls
+
+CatalogUiState centralizes tab transitions, route-local overlays, and saved presentation state. Transient dialogs close on route changes, while same-path filters remain open. The browser bar and search form share standard keyboard actions. The bottom navigation uses Material 3's default inset-aware size.
