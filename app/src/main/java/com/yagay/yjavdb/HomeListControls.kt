@@ -78,7 +78,7 @@ private fun HomeOptionRow(options: List<HomeOption>, loading: Boolean, onOpen: (
         options.forEach { option ->
             FilterChip(
                 selected = option.selected,
-                enabled = !loading,
+                enabled = !loading && !option.disabled,
                 onClick = { onOpen(option.url) },
                 label = { Text(option.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )

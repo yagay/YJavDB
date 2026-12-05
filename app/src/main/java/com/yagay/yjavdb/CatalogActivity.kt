@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +54,8 @@ import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 
 private const val SITE = "https://javdb.com/"
-private val homeListPaths = setOf("", "/", "/censored", "/uncensored", "/western", "/fc2", "/anime")
+private val homeListPaths = setOf("", "/censored", "/uncensored", "/western", "/fc2", "/anime")
+private fun isHomeList(url: String): Boolean = Uri.parse(url).path.orEmpty().trimEnd('/') in homeListPaths
 
 private fun desktopUserAgent(context: android.content.Context): String =
     WebSettings.getDefaultUserAgent(context)
@@ -111,10 +113,22 @@ class CatalogActivity : ComponentActivity() {
         val homeOptionsJs = assets.open("extract_home_options.js").bufferedReader().use { it.readText() }
         val structureJs = assets.open("diagnose_page_structure.js").bufferedReader().use { it.readText() }
         val paginationJs = assets.open("extract_pagination.js").bufferedReader().use { it.readText() }
+        val homeChangesJs = assets.open("observe_home_changes.js").bufferedReader().use { it.readText() }
+        fun expression(script: String) = script.trim().removeSuffix(";")
+        val homeSnapshotJs = """
+            (() => {
+              const changed = ${expression(homeChangesJs)};
+              if (!changed && !FORCE) return null;
+              return JSON.stringify([
+                ${expression(homeOptionsJs)}, ${expression(paginationJs)}, ${expression(cardsJs)}
+              ]);
+            })();
+        """.trimIndent()
         val pagination = mutableStateOf<SitePagination?>(null)
         var failedMainFrame = false
         var parseSequence = 0
-        var homeOptionsSequence = 0
+        val canGoBack = mutableStateOf(false)
+        val canGoForward = mutableStateOf(false)
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val navigation = mutableStateOf<SiteNavigation?>(runCatching {
             navPrefs.getString("sections_v3", null)?.let { SiteNavigation.parse(it) }
@@ -177,24 +191,33 @@ class CatalogActivity : ComponentActivity() {
                 saveStructureReport.launch("YJavDB-page-structure-" + System.currentTimeMillis() + ".json")
             }
         }
-        fun refreshHomeOptions() {
+        fun refreshHomePage(force: Boolean = false) {
             val url = browser.url ?: return
-            if (!valid(url) || loading.value || loginMode.value || failedMainFrame ||
-                isDestroyed || isFinishing || url != currentUrl.value ||
-                Uri.parse(url).path.orEmpty().trimEnd('/') !in homeListPaths) return
+            if (!valid(url) || !isHomeList(url) || loading.value || loginMode.value ||
+                failedMainFrame || isDestroyed || isFinishing || url != currentUrl.value) return
             val request = generation
-            val sequence = ++homeOptionsSequence
-            browser.evaluateJavascript(homeOptionsJs) { value ->
-                if (request != generation || sequence != homeOptionsSequence || failedMainFrame ||
-                    browser.url != url || loginMode.value || isDestroyed || isFinishing) return@evaluateJavascript
+            browser.evaluateJavascript(homeSnapshotJs.replace("FORCE", force.toString())) { value ->
+                if (request != generation || failedMainFrame ||
+                    browser.url != url || loginMode.value || isDestroyed || isFinishing ||
+                    value == "null") return@evaluateJavascript
                 val raw = decode(value) ?: return@evaluateJavascript
-                val parsed = runCatching { HomeOptions.parse(raw) }.getOrNull()
-                    ?.takeIf { it.url == url } ?: return@evaluateJavascript
-                homeOptions.value = parsed.copy(
-                    tabs = parsed.tabs.filter { valid(it.url) },
-                    filters = parsed.filters.filter { valid(it.url) },
-                    sorting = parsed.sorting.filter { valid(it.url) }
-                )
+                val (options, page, listing) = runCatching {
+                    val data = JSONArray(raw)
+                    Triple(HomeOptions.parse(data.getString(0)), SitePagination.parse(data.getString(1)),
+                        MovieListing.parse(data.getString(2)))
+                }.getOrNull() ?: return@evaluateJavascript
+                if (options.url != url || page.url != url || listing.url != url) return@evaluateJavascript
+                Snapshot.withMutableSnapshot {
+                    homeOptions.value = options.copy(
+                        tabs = options.tabs.filter { valid(it.url) },
+                        filters = options.filters.filter { valid(it.url) },
+                        sorting = options.sorting.filter { valid(it.url) }
+                    )
+                    pagination.value = page.copy(previous = page.previous.takeIf(::valid).orEmpty(),
+                        next = page.next.takeIf(::valid).orEmpty(), pages = page.pages.filter { valid(it.url) })
+                    movieList.value = listing
+                    scanInfo.value = "已识别 ${listing.cards.size} 部影片；${listing.cards.count { it.cover.isBlank() }} 部缺少封面地址"
+                }
             }
         }
         fun parsePage() {
@@ -255,7 +278,7 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
             }
-            browser.evaluateJavascript(paginationJs) { value ->
+            if (!isHomeList(url)) browser.evaluateJavascript(paginationJs) { value ->
                 if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SitePagination.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let { page ->
@@ -274,7 +297,7 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
             }
-            browser.evaluateJavascript(cardsJs) { value ->
+            if (!isHomeList(url)) browser.evaluateJavascript(cardsJs) { value ->
                 if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { MovieListing.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
@@ -358,14 +381,35 @@ class CatalogActivity : ComponentActivity() {
                     details.value = null
                     magnetList.value = emptyList()
                 }
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    if (view == null || url == null || !valid(url) || view.url != url) return
+                    canGoBack.value = view.canGoBack()
+                    canGoForward.value = view.canGoForward()
+                    if (loading.value || url == currentUrl.value) return
+                    generation++
+                    currentUrl.value = url
+                    homeOptions.value = null
+                    pagination.value = null
+                    movieList.value = null
+                    siteFilters.value = filterCache[url]
+                    details.value = null
+                    extras.value = null
+                    directory.value = null
+                    magnetList.value = emptyList()
+                    scanInfo.value = ""
+                    refreshHomePage(force = true)
+                    parsePage()
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (url == null || view?.url != url) return
+                    if (view == null || url == null || view.url != url) return
                     loading.value = false
                     currentUrl.value = url
+                    canGoBack.value = view.canGoBack()
+                    canGoForward.value = view.canGoForward()
                     if (failedMainFrame) return
                     if (loginMode.value) return
                     detailStatus.value = "网页加载完成，正在解析桌面详情..."
-                    refreshHomeOptions()
+                    refreshHomePage(force = true)
                     parsePage()
                     val expectedUrl = url
                     val expectedGeneration = generation
@@ -432,23 +476,38 @@ class CatalogActivity : ComponentActivity() {
                 LaunchedEffect(tab, webMode, selected, loginMode.value, currentUrl.value) {
                     if (tab != PageTab.HOME || webMode || selected != null || loginMode.value) return@LaunchedEffect
                     while (true) {
-                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refreshHomeOptions()
-                        delay(1_500)
+                        delay(750)
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refreshHomePage()
                     }
+                }
+                fun showNativeRoute(url: String, resetDirectory: Boolean = false) {
+                    val path = Uri.parse(url).path.orEmpty().trimEnd('/')
+                    if (sameMoviePage(url, url)) {
+                        if (selected?.url?.let { sameMoviePage(it, url) } != true) {
+                            val info = details.value?.takeIf { sameMoviePage(it.url, url) }
+                            selected = MovieCard(url, info?.title ?: "影片详情",
+                                info?.code.orEmpty(), info?.cover.orEmpty())
+                        }
+                        return
+                    }
+                    val previousTab = tab
+                    selected = null
+                    tab = when {
+                        isHomeList(url) -> PageTab.HOME
+                        path == "/rankings" || path.startsWith("/rankings/") -> PageTab.RANK
+                        previousTab == PageTab.SEARCH && path == "/search" -> PageTab.SEARCH
+                        else -> PageTab.LIST
+                    }
+                    showDirectory = path == "/tags" &&
+                        ((resetDirectory && Uri.parse(url).query.isNullOrEmpty()) ||
+                            (!resetDirectory && previousTab == PageTab.LIST && showDirectory))
                 }
                 fun openCategory(url: String) {
                     if (!valid(url)) return
-                    selected = null
                     webMode = false
                     webDetail = false
                     showFilters = false
-                    val route = Uri.parse(url).path.orEmpty().trimEnd('/')
-                    tab = when {
-                        route.startsWith("/rankings") -> PageTab.RANK
-                        route in homeListPaths -> PageTab.HOME
-                        else -> PageTab.LIST
-                    }
-                    showDirectory = route == "/tags" && Uri.parse(url).query.isNullOrEmpty()
+                    showNativeRoute(url, resetDirectory = true)
                     openSite(url)
                 }
                 fun openFilter(url: String) {
@@ -489,24 +548,16 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun nativePage(url: String) {
                     val target = url.takeIf(::valid) ?: SITE
-                    val path = Uri.parse(target).path.orEmpty().trimEnd('/')
                     webMode = false
                     webDetail = false
                     showFilters = false
-                    if (sameMoviePage(target, target)) {
-                        val info = details.value?.takeIf { sameMoviePage(it.url, target) }
-                        selected = MovieCard(target, info?.title ?: "影片详情",
-                            info?.code.orEmpty(), info?.cover.orEmpty())
-                    } else {
-                        selected = null
-                        tab = when {
-                            path in homeListPaths -> PageTab.HOME
-                            path.startsWith("/rankings") -> PageTab.RANK
-                            else -> PageTab.LIST
-                        }
-                        showDirectory = path == "/tags" && Uri.parse(target).query.isNullOrEmpty()
+                    if (!loading.value || browser.url != target) {
+                        showNativeRoute(target, resetDirectory = target != currentUrl.value)
                     }
                     if (browser.url != target) openSite(target)
+                }
+                fun goBackInSite() {
+                    if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
                 }
                 LaunchedEffect(incomingLink) {
                     incomingLink?.let { (_, url) ->
@@ -517,28 +568,27 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
                 LaunchedEffect(currentUrl.value) { webAddress = currentUrl.value }
-                BackHandler(loginMode.value || webMode || selected != null || tab != PageTab.HOME) {
-                    if (loginMode.value) {
-                        finishLogin()
-                    } else if (webMode || webDetail) {
-                        nativePage(browser.url ?: currentUrl.value)
-                    } else if (selected != null) {
-                        selected = null
-                        if (browser.canGoBack()) browser.goBack()
-                    } else if (tab == PageTab.LIST && !showDirectory) {
-                        // Only tag-result pages return to the tag chooser.
-                        // Actor/series/search results should follow WebView history.
-                        if (Uri.parse(currentUrl.value).path?.trimEnd('/') == "/tags") {
-                            showDirectory = true
-                        } else if (browser.canGoBack()) {
-                            browser.goBack()
-                        } else {
-                            tab = PageTab.HOME
-                            openSite(SITE)
+                LaunchedEffect(currentUrl.value, loading.value, webMode, webDetail, loginMode.value) {
+                    if (!loading.value && !webMode && !webDetail && !loginMode.value &&
+                        (selected != null || tab != PageTab.SAVED && tab != PageTab.MINE) &&
+                        valid(currentUrl.value)) {
+                        showNativeRoute(currentUrl.value)
+                    }
+                }
+                BackHandler(loginMode.value || webMode || webDetail || selected != null ||
+                    tab != PageTab.HOME || canGoBack.value && currentUrl.value != SITE) {
+                    when {
+                        loginMode.value -> finishLogin()
+                        webMode || webDetail -> {
+                            if (browser.canGoBack()) browser.goBack()
+                            else nativePage(browser.url ?: currentUrl.value)
                         }
-                    } else {
-                        tab = PageTab.HOME
-                        openSite(SITE)
+                        selected != null -> goBackInSite()
+                        tab == PageTab.LIST && !showDirectory &&
+                            Uri.parse(currentUrl.value).path?.trimEnd('/') == "/tags" -> showDirectory = true
+                        tab == PageTab.SAVED || tab == PageTab.MINE ||
+                            tab == PageTab.LIST && showDirectory -> openCategory(SITE)
+                        else -> goBackInSite()
                     }
                 }
                 Scaffold(
@@ -550,10 +600,7 @@ class CatalogActivity : ComponentActivity() {
                                     Icon(Icons.Default.ArrowBack, contentDescription = "返回 App")
                                 } else if (webMode || webDetail) IconButton(onClick = { nativePage(browser.url ?: currentUrl.value) }) {
                                     Icon(Icons.Default.ArrowBack, contentDescription = "返回原生界面")
-                                } else if (selected != null) IconButton(onClick = {
-                                    selected = null
-                                    if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
-                                }) {
+                                } else if (selected != null) IconButton(onClick = { goBackInSite() }) {
                                     Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                                 } else IconButton(onClick = { showSiteMenu = true }) {
                                     Icon(Icons.Default.Menu, contentDescription = "网站栏目")
@@ -641,13 +688,13 @@ class CatalogActivity : ComponentActivity() {
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)) {
                         if (loading.value && !loginMode.value) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (webMode && !loginMode.value) {
+                        if ((webMode || webDetail) && !loginMode.value) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { if (browser.canGoBack()) browser.goBack() }) {
+                                IconButton(enabled = canGoBack.value, onClick = { browser.goBack() }) {
                                     Icon(Icons.Default.ChevronLeft, "网页后退")
                                 }
-                                IconButton(onClick = { if (browser.canGoForward()) browser.goForward() }) {
+                                IconButton(enabled = canGoForward.value, onClick = { browser.goForward() }) {
                                     Icon(Icons.Default.ChevronRight, "网页前进")
                                 }
                                 OutlinedTextField(webAddress, { webAddress = it }, singleLine = true,

@@ -40,7 +40,9 @@
     const key = JSON.stringify([inTabs?'tab':inSort?'sort':'filter',groupId,title,url.href]);
     if (seen.has(key)) return;
     seen.add(key);
-    group.push({title,url:url.href,selected,group:groupId});
+    const disabled = node.matches(":disabled,[aria-disabled=true],.is-disabled") ||
+      !!node.closest("[aria-disabled=true],li.is-disabled");
+    group.push({title,url:url.href,selected,disabled,group:groupId});
   });
   return JSON.stringify({url:here.href,tabs,filters,sorting,unrecognized});
 })();

@@ -485,7 +485,8 @@ const liveShape = run('extract_home_options.js', {
     scopedHomeNode('Filter', 'javascript:;', 'filter', {}),
     scopedHomeNode('Size', '/?layout=large', 'filter', {}),
     scopedHomeNode('Filter A', '/?status=a', 'filter', categoryGroup),
-    scopedHomeNode('Filter B', '/?status=b', 'filter', alternateGroup)
+    { ...scopedHomeNode('Filter B', '/?status=b', 'filter', alternateGroup),
+      matches: selector => selector.includes('aria-disabled') }
   ]
 }, 'https://javdb.com/');
 assert.deepEqual(liveShape.tabs.map(item => item.title), ['All','Category','Other group']);
@@ -494,5 +495,36 @@ assert.notEqual(liveShape.tabs[0].group, liveShape.tabs[2].group);
 assert.deepEqual(liveShape.sorting.map(item => item.title), ['Date 排序']);
 assert.deepEqual(liveShape.filters.map(item => item.title), ['Filter A','Filter B']);
 assert.notEqual(liveShape.filters[0].group, liveShape.filters[1].group);
+assert.equal(liveShape.filters[0].disabled, false);
+assert.equal(liveShape.filters[1].disabled, true);
 assert.equal(liveShape.unrecognized, 1);
 console.log('PASS: public list routes, DOM grouping and web-only actions');
+
+const dirtyScript = fs.readFileSync(path.join(root, 'observe_home_changes.js'), 'utf8');
+let mutationCallback, observers = 0;
+const relevant = {
+  nodeType: 1,
+  closest: selector => selector.includes('.tabs'),
+  querySelector: () => null
+};
+const unrelated = {nodeType: 1, closest: () => null, querySelector: () => null};
+const observerLocation = {href: 'https://javdb.com/'};
+const observerContext = vm.createContext({
+  document: {documentElement: {}}, location: observerLocation, window: {},
+  MutationObserver: class {
+    constructor(callback) { mutationCallback = callback; observers++; }
+    observe() {}
+  }
+});
+const pollHome = () => vm.runInContext(dirtyScript, observerContext);
+assert.equal(pollHome(), true);
+assert.equal(pollHome(), false);
+mutationCallback([{target: unrelated, addedNodes: [], removedNodes: []}]);
+assert.equal(pollHome(), false);
+mutationCallback([{target: unrelated, addedNodes: [relevant], removedNodes: []}]);
+assert.equal(pollHome(), true);
+assert.equal(pollHome(), false);
+observerLocation.href = 'https://javdb.com/?page=2';
+assert.equal(pollHome(), true);
+assert.equal(observers, 1);
+console.log('PASS: homepage snapshots refresh once per relevant mutation batch or URL change');
