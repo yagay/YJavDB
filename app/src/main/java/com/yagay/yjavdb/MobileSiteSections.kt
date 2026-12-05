@@ -11,6 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -41,12 +43,36 @@ private fun SiteEntryTile(entry: SiteEntry, onOpen: (String) -> Unit, modifier: 
     }
 }
 
+internal class SectionExpansion(initial: Map<String, Boolean> = emptyMap()) {
+    private var states by mutableStateOf(initial)
+
+    fun isOpen(key: String, default: Boolean = false): Boolean = states[key] ?: default
+
+    fun setOpen(key: String, open: Boolean) {
+        states = states + (key to open)
+    }
+
+    companion object {
+        val Saver = listSaver<SectionExpansion, String>(
+            save = { state -> state.states.flatMap { (key, open) -> listOf(key, open.toString()) } },
+            restore = { values -> SectionExpansion(values.chunked(2).associate { (key, open) ->
+                key to open.toBoolean()
+            }) }
+        )
+    }
+}
+
+@Composable
+internal fun rememberSectionExpansion(): SectionExpansion =
+    rememberSaveable(saver = SectionExpansion.Saver) { SectionExpansion() }
+
 @Composable
 internal fun MobilePortal(
     currentUrl: String,
     navigation: SiteNavigation?,
     filters: SiteFilters?,
     rankingMode: Boolean,
+    expansion: SectionExpansion,
     onOpen: (String) -> Unit,
     onFilters: () -> Unit,
     onPrimary: (String) -> Unit = onOpen,
@@ -117,7 +143,7 @@ internal fun MobilePortal(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
         }
         val pageGroups = filters?.groups.orEmpty()
-        CategoryFilterGroups(pageGroups, onOpen)
+        CategoryFilterGroups(pageGroups, url, expansion, onOpen)
         if (!isTagsPage) navigation?.links?.filter(::isSiteSectionLink)?.filterNot { link ->
             mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
         }?.takeIf { it.isNotEmpty() }?.let { links ->
@@ -141,6 +167,7 @@ internal fun MobilePortal(
 @Composable
 internal fun NativeSiteMenu(
     navigation: SiteNavigation?,
+    expansion: SectionExpansion,
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -148,20 +175,53 @@ internal fun NativeSiteMenu(
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f).padding(horizontal = 16.dp)) {
             Text("JavDB 栏目", style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
-            Text("原生导航，网页只负责提供数据与登录状态。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
+            val menu = navigation?.menu.orEmpty()
+            val roots = menu.filter { it.path.isEmpty() }
+            val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
+                link in menu || mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
+            }.distinctBy { it.url }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                items(mobileSiteEntries) { entry ->
+                val fallback = mobileSiteEntries.filter { entry ->
+                    roots.none { menuSection(it.url) == menuSection(entry.url) }
+                }
+                items(fallback) { entry ->
                     ListItem(headlineContent = { Text(entry.title) },
                         supportingContent = { Text(entry.hint) },
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable { onOpen(entry.url) })
                 }
-                val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
-                    mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
-                }.distinctBy { it.url }
+                items(roots, key = { it.title + "|" + it.url }) { root ->
+                    val children = menu.filter {
+                        it.path.firstOrNull() == root.title && menuSection(it.url) == menuSection(root.url)
+                    }
+                    val stateKey = root.title + "|" + menuSection(root.url)
+                    val open = expansion.isOpen(stateKey)
+                    ListItem(
+                        headlineContent = {
+                            Text(root.title, Modifier.fillMaxWidth().clickable { onOpen(root.url) }
+                                .padding(vertical = 12.dp))
+                        },
+                        trailingContent = {
+                            if (children.isNotEmpty()) {
+                                IconButton(onClick = { expansion.setOpen(stateKey, !open) }) {
+                                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        (if (open) "收起" else "展开") + root.title)
+                                }
+                            } else {
+                                IconButton(onClick = { onOpen(root.url) }) {
+                                    Icon(Icons.Default.ChevronRight, "进入" + root.title)
+                                }
+                            }
+                        }
+                    )
+                    if (open) children.forEach { link ->
+                        ListItem(
+                            headlineContent = { Text((link.path.drop(1) + link.title).joinToString(" / ")) },
+                            modifier = Modifier.fillMaxWidth().clickable { onOpen(link.url) }.padding(start = 20.dp)
+                        )
+                    }
+                }
                 if (dynamic.isNotEmpty()) {
                     item { Text("其他网站栏目", style = MaterialTheme.typography.titleMedium) }
                     items(dynamic, key = { it.url }) { link ->
@@ -174,6 +234,9 @@ internal fun NativeSiteMenu(
         }
     }
 }
+
+private fun menuSection(url: String): String =
+    java.net.URI(url).path.orEmpty().trim('/').substringBefore('/')
 
 @Composable
 private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -193,9 +256,10 @@ private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifie
 }
 
 @Composable
-internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf<String?>(null) }
+internal fun CategoryFilterGroups(
+    groups: List<FilterGroup>, route: String, expansion: SectionExpansion, onOpen: (String) -> Unit
+) {
+    var query by rememberSaveable(route) { mutableStateOf("") }
     val filters = groups.filter { it.role == GroupRole.FILTER }
     val sorting = groups.filter { it.role == GroupRole.SORT }
     val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -203,26 +267,35 @@ internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) ->
         val matches = group.links.filter { link ->
             terms.all { (group.title + " " + link.title).contains(it, ignoreCase = true) }
         }
-        if (matches.isEmpty()) null else group.copy(links = matches)
+        if (matches.isEmpty()) null else group to matches
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (filters.isNotEmpty()) OutlinedTextField(query, { query = it },
             label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (visible.isEmpty() && sorting.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
-        visible.forEach { group ->
+        visible.forEach { (group, matches) ->
             key(group.id) {
-                val open = query.isNotBlank() || expanded == group.id
+                val stateKey = route + "|" + group.id
+                val searching = terms.isNotEmpty()
                 val selected = group.links.count { it.selected }
-                TextButton(onClick = { expanded = if (open) null else group.id }, modifier = Modifier.fillMaxWidth()) {
+                val open = searching || expansion.isOpen(stateKey, default = selected > 0)
+                TextButton(onClick = { expansion.setOpen(stateKey, !open) },
+                    enabled = !searching, modifier = Modifier.fillMaxWidth()) {
                     Text(group.title + " (" + group.links.size + ")" +
                         if (selected > 0) " · 已选 $selected" else "", modifier = Modifier.weight(1f))
-                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        if (open) "收起" else "展开")
                 }
                 if (open) {
-                    group.links.chunked(2).forEach { row ->
+                    matches.chunked(2).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { option -> BusinessOption(option, onOpen, Modifier.weight(1f)) }
+                            row.forEach { option ->
+                                BusinessOption(option, { url ->
+                                    expansion.setOpen(stateKey, true)
+                                    onOpen(url)
+                                }, Modifier.weight(1f))
+                            }
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }

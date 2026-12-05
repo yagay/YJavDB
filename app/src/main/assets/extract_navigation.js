@@ -20,6 +20,8 @@
     return path;
   };
   const links = [], categories = [], seen = new Set(), categorySeen = new Set();
+  const menuCandidates = new Map();
+  const section = url => new URL(url).pathname.match(/^\/(tags|rankings|actors|series|makers)(?:\/|$)/)?.[1];
   const categoryNames = new Set([
     'censored', 'uncensored', 'western', '有码', '有碼', '无码', '無碼',
     '欧美', '歐美', 'fc2', 'anime', '最新', 'latest', 'newest'
@@ -42,6 +44,9 @@
       if (!url || !title) return;
       const path = parentPath(anchor);
       const key = JSON.stringify([path, title, url]);
+      if (section(url) && (path.length || !routeNameMismatch(title, url))) {
+        menuCandidates.set(key, {title, url, path});
+      }
       if (routeNameMismatch(title, url)) {
         const dest = new URL(url);
         if (!/^\/(?:actors|makers|directors|series|publishers|video_codes|v|login|logout)(?:\/|$)/i.test(dest.pathname) &&
@@ -56,5 +61,8 @@
       seen.add(key);
       links.push({title, url, path});
     });
-  return JSON.stringify({url: location.href, links, categories});
+  const candidates = [...menuCandidates.values()];
+  const menu = candidates.filter(link => !link.path.length || candidates.some(parent =>
+    !parent.path.length && parent.title === link.path[0] && section(parent.url) === section(link.url)));
+  return JSON.stringify({url: location.href, links, categories, menu});
 })();

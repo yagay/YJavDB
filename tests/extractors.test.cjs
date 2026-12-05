@@ -528,3 +528,22 @@ observerLocation.href = 'https://javdb.com/?page=2';
 assert.equal(pollHome(), true);
 assert.equal(observers, 1);
 console.log('PASS: homepage snapshots refresh once per relevant mutation batch or URL change');
+
+const sectionAnchor = (title, href) => ({
+  textContent:title, getAttribute:key => key === 'href' ? href : null,
+  matches:selector => selector.startsWith('a,')
+});
+const sectionRoot = sectionAnchor('演員', '/actors');
+const sectionChild = sectionAnchor('有碼', '/actors/censored');
+const wrongChild = sectionAnchor('錯誤分組', '/tags');
+const navParent = {matches:() => true, children:[sectionRoot], parentElement:null};
+sectionRoot.parentElement = navParent;
+sectionChild.parentElement = navParent;
+wrongChild.parentElement = navParent;
+const groupedNavigation = run('extract_navigation.js', {
+  querySelectorAll:() => [sectionRoot, sectionChild, wrongChild]
+}, 'https://javdb.com/actors');
+assert.deepEqual(groupedNavigation.menu.map(({title,path}) => [title,path]),
+  [['演員',[]],['有碼',['演員']]]);
+assert.equal(groupedNavigation.links.some(link => link.title === '有碼'), false);
+console.log('PASS: collapsible site menu preserves verified parent and child links');

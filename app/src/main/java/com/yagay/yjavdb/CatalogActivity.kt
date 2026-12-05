@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -269,8 +270,9 @@ class CatalogActivity : ComponentActivity() {
                     decode(value)?.let { raw ->
                         runCatching { SiteNavigation.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             val fresh = it.copy(links = it.links.filter { link -> valid(link.url) },
-                                categories = it.categories.filter { link -> valid(link.url) })
-                            if (fresh.links.isNotEmpty() || fresh.categories.isNotEmpty()) {
+                                categories = it.categories.filter { link -> valid(link.url) },
+                                menu = it.menu.filter { link -> valid(link.url) })
+                            if (fresh.links.isNotEmpty() || fresh.categories.isNotEmpty() || fresh.menu.isNotEmpty()) {
                                 navigation.value = navigation.value?.merge(fresh) ?: fresh
                                 navPrefs.edit().putString("sections_v3", navigation.value?.toJson()).apply()
                             }
@@ -464,6 +466,10 @@ class CatalogActivity : ComponentActivity() {
                 var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
                 var homeFiltersExpanded by remember { mutableStateOf(true) }
                 var showSiteMenu by remember { mutableStateOf(false) }
+                val siteExpansion = rememberSectionExpansion()
+                val filterExpansion = rememberSectionExpansion()
+                val tagPageScroll = rememberLazyListState()
+                val filterSheetScroll = rememberLazyListState()
                 var showMoreActions by remember { mutableStateOf(false) }
                 var showDirectory by remember { mutableStateOf(true) }
                 var search by remember { mutableStateOf("") }
@@ -775,10 +781,11 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> {
                                 Column {
                                     if (tab == PageTab.LIST && showDirectory) {
-                                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+                                        LazyColumn(Modifier.fillMaxSize(), state = tagPageScroll,
+                                            contentPadding = PaddingValues(bottom = 20.dp)) {
                                             item {
                                                 MobilePortal(currentUrl.value, navigation.value, siteFilters.value,
-                                                    rankingMode = false, onOpen = { link ->
+                                                    rankingMode = false, expansion = filterExpansion, onOpen = { link ->
                                                         val isTags = Uri.parse(currentUrl.value).path?.trimEnd('/') == "/tags"
                                                         if (isTags && Uri.parse(link).path?.trimEnd('/') == "/tags")
                                                             openFilter(link)
@@ -989,7 +996,7 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
                 if (showSiteMenu) {
-                    NativeSiteMenu(navigation = navigation.value,
+                    NativeSiteMenu(navigation = navigation.value, expansion = siteExpansion,
                         onOpen = { url ->
                             showSiteMenu = false
                             openCategory(url)
@@ -1009,8 +1016,11 @@ class CatalogActivity : ComponentActivity() {
                                 Text("当前网页没有检测到分类控件。可打开网站分类页后返回，或使用网页模式。",
                                     modifier = Modifier.padding(vertical = 12.dp))
                             }
-                            LazyColumn(Modifier.weight(1f)) {
-                                item { CategoryFilterGroups(groups, ::openFilter) }
+                            LazyColumn(Modifier.weight(1f), state = filterSheetScroll) {
+                                item {
+                                    CategoryFilterGroups(groups, currentUrl.value.substringBefore('?').trimEnd('/'),
+                                        filterExpansion, ::openFilter)
+                                }
                             }
                             Button(onClick = {
                                 showFilters = false

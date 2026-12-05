@@ -17,9 +17,11 @@ internal fun isSiteSectionLink(link: SiteLink): Boolean {
         title !in setOf("演员", "演員", "女优", "女優", "actors", "actresses", "stars")) return false
     return true
 }
-data class SiteNavigation(val url: String, val links: List<SiteLink>, val categories: List<SiteLink> = emptyList()) {
+data class SiteNavigation(val url: String, val links: List<SiteLink>, val categories: List<SiteLink> = emptyList(),
+    val menu: List<SiteLink> = emptyList()) {
     fun merge(other: SiteNavigation): SiteNavigation = other.copy(
         links = other.links.ifEmpty { links }.distinctBy { it.url },
+        menu = other.menu.ifEmpty { menu }.distinctBy { Triple(it.path, it.title, it.url) },
         categories = other.categories.ifEmpty { categories }.distinctBy { it.url }
     )
     fun toJson(): String = JSONObject().apply {
@@ -29,6 +31,7 @@ data class SiteNavigation(val url: String, val links: List<SiteLink>, val catego
         }
         put("links", encode(links))
         put("categories", encode(categories))
+        put("menu", encode(menu))
     }.toString()
     companion object {
         fun parse(raw: String): SiteNavigation {
@@ -57,7 +60,8 @@ data class SiteNavigation(val url: String, val links: List<SiteLink>, val catego
                 path == "/" || path.matches(Regex("/(tags|rankings|categories)(/.*)?"))
             }
             return SiteNavigation(json.optString("url"), links.filter(::isSiteSectionLink).distinctBy { Triple(it.path, it.title, it.url) },
-                categories.distinctBy { Triple(it.path, it.title, it.url) })
+                categories.distinctBy { Triple(it.path, it.title, it.url) },
+                read("menu").distinctBy { Triple(it.path, it.title, it.url) })
         }
     }
 }
