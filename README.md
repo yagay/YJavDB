@@ -135,3 +135,7 @@ CatalogUiState centralizes tab transitions, route-local overlays, and saved pres
 ### List restoration and failure diagnostics
 
 List positions store a hashed item anchor, offset and timestamp; existing numeric positions are still readable. Visible grids share spacing and card shape tokens. Cover requests retain Coil's cache and suppress duplicate error callbacks. Native diagnostics can be exported during load errors, with an optional time-bounded DOM structure section and bounded event counts. Report writing runs on IO.
+
+### Persistent diagnostic log
+
+My > Logs and diagnostics supports recording, exporting and clearing local logs. JSONL files rotate at 512 KiB, retaining at most about 1 MiB; export includes prior sessions, current event counts, app version and redacted structure where available. Fixed event identifiers and numerical metadata record lifecycle, navigation, filters, extractor timing, network errors, covers, login state hints, database operations, and Y115 sync. No cookies, passwords, resource URLs, search text, titles, or exception messages are intentionally logged. A forced process kill can lose events still queued for disk.

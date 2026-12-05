@@ -19,4 +19,21 @@ class CatalogDiagnosticsTest {
         assertEquals(250, diagnostics.summary().getInt("parse_timeout"))
         assertEquals(1, diagnostics.summary().getInt("image_failed"))
     }
+
+    @Test fun diskHistorySurvivesNewLoggerAndClear() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val logs = CatalogDiagnostics(context)
+        logs.setEnabled(true)
+        logs.clear()
+        logs.event("page_loaded", "ms" to 12)
+        assertEquals(1, logs.persisted().length())
+        val restarted = CatalogDiagnostics(context)
+        assertEquals("page_loaded", restarted.persisted().getJSONObject(0).getString("event"))
+        restarted.setEnabled(false)
+        restarted.event("ignored")
+        assertEquals(1, restarted.persisted().length())
+        restarted.clear()
+        assertEquals(0, restarted.persisted().length())
+        restarted.setEnabled(true)
+    }
 }

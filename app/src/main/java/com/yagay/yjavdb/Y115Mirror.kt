@@ -9,7 +9,7 @@ internal data class Y115Snapshot(val version: String = "", val entries: Map<Stri
         live && now - syncedAt in 0..Y115Mirror.MAX_AGE &&
             entries[hash]?.any { (location, at) -> location in allowedLocations && now - at in 0..Y115Mirror.MAX_AGE } == true
 }
-internal class Y115Mirror(context: Context) {
+internal class Y115Mirror(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val app = context.applicationContext
     fun sync(previous: Y115Snapshot): Y115Snapshot = try {
         val uri = URI.buildUpon().apply {
@@ -19,7 +19,9 @@ internal class Y115Mirror(context: Context) {
             check(cursor.moveToFirst() && cursor.getString(0).isEmpty())
             val version = cursor.getString(3)
             val now = System.currentTimeMillis()
-            when (cursor.getString(1)) {
+            val status = cursor.getString(1)
+            diagnostics?.event("mirror_provider_status", "status" to when(status) { "ready" -> 1; "unchanged" -> 2; "disabled" -> 3; "unavailable" -> 4; else -> 0 })
+            when (status) {
                 "disabled" -> Y115Snapshot(message = "请在 Y115 设置中启用磁力索引联动")
                 "unavailable" -> Y115Snapshot(message = "Y115 未登录或正在初始化")
                 "unchanged" -> {
@@ -42,7 +44,8 @@ internal class Y115Mirror(context: Context) {
                 else -> Y115Snapshot(message = "索引状态无效")
             }
         } ?: Y115Snapshot(message = "无法读取 Y115 索引")
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        diagnostics?.event("mirror_provider_error", "permission" to (e is SecurityException).asLog())
         Y115Snapshot(message = "Y115 未安装、未授权或暂时不可用")
     }
     companion object {

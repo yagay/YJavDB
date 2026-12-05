@@ -29,32 +29,34 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             migrateWorkEvidence(app, store)
             mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence())
             initialized = true
+            diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
         }
     }
-    private fun work(block: suspend () -> Unit) {
+    private fun work(operation: String, block: suspend () -> Unit) {
         scope.launch(Dispatchers.IO) {
-            try { lock.withLock { initialize(); block() } }
+            try { lock.withLock { initialize(); block() }; diagnostics.event("storage_" + operation + "_ok") }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { diagnostics.event("storage_error") }
+            catch (_: Exception) { diagnostics.event("storage_" + operation + "_error") }
         }
     }
-    fun refresh() = work {
+    fun refresh() = work("refresh") {
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"),
             history = store.pages("history"), magnets = store.magnets())
     }
-    fun visit(url: String, title: String) = work {
+    fun visit(url: String, title: String) = work("visit") {
         if (valid(url)) {
             store.history(url, title)
             mutable.value = mutable.value.copy(history = store.pages("history"))
         }
     }
-    fun toggleBookmark(url: String, title: String, card: MovieCard? = null) = work {
+    fun toggleBookmark(url: String, title: String, card: MovieCard? = null) = work("bookmark") {
         if (!valid(url)) return@work
         if (card != null) store.rememberMetadata(card)
-        if (store.hasBookmark(url)) store.removeBookmark(url) else store.bookmark(url, title)
+        if (store.hasBookmark(url)) { store.removeBookmark(url); diagnostics.event("bookmark_remove") }
+        else { store.bookmark(url, title); diagnostics.event("bookmark_add") }
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"))
     }
-    fun observe(snapshot: PageSnapshot) = work {
+    fun observe(snapshot: PageSnapshot) = work("observe") {
         if (snapshot.blocked || snapshot.kind != PageKind.DETAIL) return@work
         val key = workKey(snapshot.url) ?: return@work
         snapshot.details?.let {
@@ -72,8 +74,8 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             }
         }
     }
-    fun remember(card: MovieCard) = work { store.rememberMetadata(card) }
-    fun saveMagnet(magnet: Magnet) = work {
+    fun remember(card: MovieCard) = work("metadata") { store.rememberMetadata(card) }
+    fun saveMagnet(magnet: Magnet) = work("save_resource") {
         if (MagnetTools.hash(magnet.uri) == null) return@work
         store.saveMagnet(magnet)
         mutable.value = mutable.value.copy(magnets = store.magnets())

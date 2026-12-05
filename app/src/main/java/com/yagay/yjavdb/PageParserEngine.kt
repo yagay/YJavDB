@@ -30,7 +30,7 @@ internal data class PageSnapshot(
 }
 
 /** One JS evaluation per snapshot. Individual extractor errors are isolated. */
-internal class PageParserEngine(context: Context) {
+internal class PageParserEngine(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val app = context.applicationContext
     private val scriptCache = HashMap<String, String>()
     private fun source(name: String) = scriptCache.getOrPut(name) {
@@ -44,7 +44,7 @@ internal class PageParserEngine(context: Context) {
             else -> listOf("status", "navigation")
         }
         val body = names.joinToString("\n") { name ->
-            "try { result['$name'] = (${source("extract_$name")}); } catch (_) { failures++; }"
+            "try { const started = performance.now(); result['$name'] = (${source("extract_$name")}); timings['$name'] = Math.round(performance.now() - started); } catch (_) { failures++; timings['$name'] = -1; }"
         }
         val check = if (kind == PageKind.HOME) {
             "const dirty = (${source("observe_home_changes")}); if (!dirty && !$force) return null;"
@@ -53,10 +53,12 @@ internal class PageParserEngine(context: Context) {
             (() => {
               $check
               const result = {};
+              const timings = {};
               let failures = 0;
               $body
               result.url = location.href;
               result.failures = failures;
+              result.timings = timings;
               return JSON.stringify(result);
             })();
         """.trimIndent()
@@ -78,14 +80,18 @@ internal class PageParserEngine(context: Context) {
         return withContext(Dispatchers.Default) {
             runCatching {
                 val root = JSONObject(JSONArray("[$result]").getString(0))
-                if (root.optString("url") != url) return@runCatching null
+                if (root.optString("url") != url) { diagnostics?.event("parse_stale"); return@runCatching null }
+                val timings = root.optJSONObject("timings")
+                listOf("status","navigation","filters","home_options","pagination","cards","directory","details","detail_extras","magnets").forEach { name ->
+                    if (timings?.has(name) == true) diagnostics?.event("extract_" + name, "ms" to timings.optInt(name,-1))
+                }
                 decode(root, url, kind, android.os.SystemClock.elapsedRealtime() - start)
             }.getOrNull()
         }
     }
     private fun decode(root: JSONObject, url: String, kind: PageKind, elapsed: Long): PageSnapshot {
         fun <T> parse(name: String, parser: (String) -> T): T? =
-            root.optString(name).takeIf { it.isNotBlank() }?.let { runCatching { parser(it) }.getOrNull() }
+            root.optString(name).takeIf { it.isNotBlank() }?.let { runCatching { parser(it) }.onFailure { diagnostics?.event("decode_" + name + "_error") }.getOrNull() }
         val status = parse("status") { JSONObject(it) }
         val blocked = status?.optBoolean("challenge") == true
         val message = when {

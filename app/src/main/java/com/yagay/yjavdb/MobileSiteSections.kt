@@ -327,10 +327,11 @@ internal fun rememberFilterPresentation(groups: List<FilterGroup>, route: String
     }
     val roots = remember(visible) { categoryTree(visible) { it.categoryPath() } }
     val scope = "filter|$route"
+    val diagnostics = LocalCatalogDiagnostics.current
     val entries = filterRenderItems(roots, sorting) { searching || expansion.isOpen("$scope|${it.id}") }
     return FilterPresentation(query, { query = it }, filters.isNotEmpty(),
         if (entries.isEmpty()) if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类" else null,
-        entries, { row -> if (!searching) expansion.toggle(scope, row.node, roots.siblingsOf(row.node), row.open) })
+        entries, { row -> if (!searching) { diagnostics?.event("category_expand", "depth" to row.depth, "open" to (!row.open).asLog()); expansion.toggle(scope, row.node, roots.siblingsOf(row.node), row.open) } })
 }
 
 /** Each visible header and each option row gets its own lazy item, including large expanded groups. */

@@ -22,6 +22,7 @@ import coil.request.ImageRequest
 internal fun CoverImage(url: String, referrer: String, userAgent: String, title: String,
                        modifier: Modifier = Modifier, onFailure: () -> Unit = {}, workUrl: String? = null) {
     val context = LocalContext.current
+    val diagnostics = LocalCatalogDiagnostics.current
     var failed by remember(url, referrer, userAgent) { mutableStateOf(false) }
     val request = remember(url, referrer, userAgent, context) {
         if (!url.startsWith("https://")) null else ImageRequest.Builder(context)
@@ -41,10 +42,10 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 onError = {
-                    if (!failed) onFailure()
+                    if (!failed) { diagnostics?.event("image_failed"); onFailure() }
                     failed = true
                 },
-                onSuccess = { failed = false })
+                onSuccess = { state -> failed = false; diagnostics?.event("image_loaded", "source" to state.result.dataSource.ordinal) })
         }
         if (request == null || failed) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

@@ -38,7 +38,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, onMobilePage: (Boolean) -> Unit,
-    onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, onOpenMovie: (MovieCard) -> Unit,
+    onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
@@ -60,9 +60,13 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                 WebModeSetting(mobilePage, onMobilePage, loading)
                 ListItem(headlineContent = { Text("清除网页缓存") }, modifier = Modifier.clickable(onClick = onClearWeb))
                 ListItem(headlineContent = { Text("清除分类缓存") }, modifier = Modifier.clickable(onClick = onClearCategories))
-                ListItem(headlineContent = { Text("导出应用诊断") }, modifier = Modifier.clickable(onClick = onDiagnostics))
                 ListItem(headlineContent = { Text("版本信息") },
                     supportingContent = { Text(BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_BRANCH + " · " + BuildConfig.BUILD_REVISION) })
+            }
+        }
+        item {
+            SettingsSection("日志与诊断", openSection == "logs", { openSection = if (openSection == "logs") "" else "logs" }) {
+                CatalogLogSettings(diagnostics, onDiagnostics)
             }
         }
         item {

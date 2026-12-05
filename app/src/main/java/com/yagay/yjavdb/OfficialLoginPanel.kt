@@ -2,7 +2,6 @@ package com.yagay.yjavdb
 
 import android.annotation.SuppressLint
 import android.graphics.Color
-import android.util.Log
 import android.view.View
 import android.webkit.*
 import androidx.compose.foundation.layout.*
@@ -24,6 +23,7 @@ internal fun OfficialLoginPanel(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val diagnostics = LocalCatalogDiagnostics.current
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableIntStateOf(0) }
@@ -55,17 +55,18 @@ internal fun OfficialLoginPanel(
                     error = null
                     loading = true
                     progress = 0
-                    Log.d("YJavDB", "Login main frame started")
+                    diagnostics?.event("login_page_start")
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
-                    Log.d("YJavDB", "Login main frame finished")
+                    diagnostics?.event("login_page_finish")
                     view?.evaluateJavascript("""(() => {
                         const signedIn = !!document.querySelector('a[href*="/logout"], form[action*="/logout"]');
                         const form = !!document.querySelector('input[type="password"]');
                         return signedIn ? "signed_in" : form ? "form" : "unknown";
                     })()""") { result ->
                         if (view?.url != url) return@evaluateJavascript
+                        diagnostics?.event("login_session_hint", "status" to when { result.orEmpty().contains("signed_in") -> 1; result.orEmpty().contains("form") -> 2; else -> 0 })
                         sessionHint = when {
                             result.orEmpty().contains("signed_in") -> "检测到网站退出登录入口，可以返回 App。"
                             result.orEmpty().contains("form") -> "登录表单仍显示，请完成网站登录。"
@@ -75,14 +76,14 @@ internal fun OfficialLoginPanel(
                     // Report rendering metadata only; never collect form values or cookies.
                     view?.evaluateJavascript(
                         """JSON.stringify({dark:matchMedia('(prefers-color-scheme: dark)').matches,bodyBackground:document.body?getComputedStyle(document.body).backgroundColor:null,bodyColor:document.body?getComputedStyle(document.body).color:null,htmlFilter:getComputedStyle(document.documentElement).filter,bodyOpacity:document.body?getComputedStyle(document.body).opacity:null})"""
-                    ) { result -> Log.d("YJavDB", "Login rendering: " + result) }
+                    ) { result -> diagnostics?.event("login_render_probe", "available" to (!result.isNullOrBlank()).asLog()) }
                 }
                 override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
                     if (request?.isForMainFrame == true) {
                         val code = response?.statusCode ?: 0
                         error = "登录网页 HTTP $code，请检查网站状态后重试。"
                         loading = false
-                        Log.w("YJavDB", "Login main frame HTTP $code")
+                        diagnostics?.event("login_http_error", "code" to code)
                     }
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, problem: WebResourceError?) {
@@ -90,7 +91,7 @@ internal fun OfficialLoginPanel(
                         val code = problem?.errorCode ?: 0
                         error = "登录网页加载失败（$code），请检查网络后重试。"
                         loading = false
-                        Log.w("YJavDB", "Login main frame error $code")
+                        diagnostics?.event("login_network_error", "code" to code)
                     }
                 }
             }
@@ -99,7 +100,7 @@ internal fun OfficialLoginPanel(
                     oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                     if (r <= l || b <= t) return
                     v.removeOnLayoutChangeListener(this)
-                    Log.d("YJavDB", "Login viewport " + (r-l) + "x" + (b-t))
+                    diagnostics?.event("login_layout", "width" to (r-l), "height" to (b-t))
                     if (allow(loginUrl)) loadUrl(loginUrl)
                 }
             })
@@ -126,6 +127,7 @@ internal fun OfficialLoginPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
+                    diagnostics?.event("login_reload")
                     error = null
                     loading = true
                     if (login.url.isNullOrBlank()) login.loadUrl(loginUrl) else login.reload()

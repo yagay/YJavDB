@@ -14,7 +14,7 @@ internal class CatalogWebController(
     private val diagnostics: CatalogDiagnostics, private val onSnapshot: (PageSnapshot) -> Unit,
     private val onVisit: (String, String) -> Unit, private val onRendererRetry: () -> Unit
 ) {
-    private val parser = PageParserEngine(context)
+    private val parser = PageParserEngine(context, diagnostics)
     private var generation = 0L
     private var parseJob: Job? = null
     private var hydration: Job? = null
@@ -45,6 +45,7 @@ internal class CatalogWebController(
                 invalidate()
                 failed = false
                 startedAt = android.os.SystemClock.elapsedRealtime()
+                diagnostics.event("web_start", "kind" to SitePolicy.kind(url).ordinal, "generation" to generation)
                 model.start(url, mobile())
             }
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -77,10 +78,10 @@ internal class CatalogWebController(
                 return true
             }
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
-                if (request?.isForMainFrame == true) fail(request.url.toString(), "网页 HTTP ${response?.statusCode ?: 0}")
+                if (request?.isForMainFrame == true) { diagnostics.event("web_http_error", "code" to (response?.statusCode ?: 0)); fail(request.url.toString(), "网页 HTTP ${response?.statusCode ?: 0}") }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                if (request?.isForMainFrame == true) fail(request.url.toString(), "网页加载失败（${error?.errorCode ?: 0}），请重试")
+                if (request?.isForMainFrame == true) { diagnostics.event("web_network_error", "code" to (error?.errorCode ?: 0)); fail(request.url.toString(), "网页加载失败（${error?.errorCode ?: 0}），请重试") }
             }
         }
     }
@@ -103,12 +104,14 @@ internal class CatalogWebController(
         webView.loadUrl(url)
     }
     fun reload() {
+        diagnostics.event("web_reload")
         if (destroyed) return
         if (rendererLost) { onRendererRetry(); return }
         invalidate(); failed = false; model.start(currentRoute(), mobile())
         webView.reload()
     }
     fun switchMode() {
+        diagnostics.event("web_mode_change", "mobile" to mobile().asLog())
         invalidate(); model.clear(clearNavigation = true)
         if (!rendererLost) webView.settings.userAgentString = userAgent()
         reload()
@@ -169,7 +172,10 @@ internal class CatalogWebController(
             model.accept(snapshot)
             diagnostics.event("parsed", "ms" to snapshot.elapsedMs, "failed" to snapshot.failedExtractors,
                 "groups" to (snapshot.filters?.groups?.size ?: 0), "cards" to (snapshot.listing?.cards?.size ?: 0),
-                "blocked" to if (snapshot.blocked) 1 else 0)
+                "blocked" to snapshot.blocked.asLog(), "kind" to snapshot.kind.ordinal, "generation" to expected,
+                "directory" to (snapshot.directory?.items?.size ?: 0), "tabs" to (snapshot.home?.tabs?.size ?: 0),
+                "options" to (snapshot.filters?.groups?.sumOf { it.links.size } ?: 0), "depth" to (snapshot.filters?.groups?.maxOfOrNull { it.categoryPath().size } ?: 0),
+                "detail" to (snapshot.details != null).asLog(), "resources" to snapshot.magnets.size)
             if (!snapshot.blocked) {
                 onSnapshot(snapshot)
                 if (lastVisitGeneration != generation && snapshot.usable()) {

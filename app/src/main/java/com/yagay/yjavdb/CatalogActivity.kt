@@ -47,9 +47,10 @@ class CatalogActivity : ComponentActivity() {
     private var linkSequence = 0L
     private var controller: CatalogWebController? = null
     private var linkController: Y115LinkController? = null
-    override fun onResume() { super.onResume(); linkController?.resume() }
-    override fun onStop() { linkController?.pause(); super.onStop() }
-    override fun onDestroy() { controller?.destroy(); controller = null; linkController = null; super.onDestroy() }
+    private var logs: CatalogDiagnostics? = null
+    override fun onResume() { super.onResume(); logs?.event("app_resume"); linkController?.resume() }
+    override fun onStop() { logs?.event("app_stop"); linkController?.pause(); super.onStop() }
+    override fun onDestroy() { logs?.event("app_destroy"); controller?.destroy(); controller = null; linkController = null; super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) {
         controller?.currentRoute()?.takeIf(::valid)?.let { outState.putString("catalog_route", it) }
         super.onSaveInstanceState(outState)
@@ -69,14 +70,16 @@ class CatalogActivity : ComponentActivity() {
         if (savedInstanceState == null) receiveLink(intent)
         val listPrefs = getSharedPreferences("list_display", MODE_PRIVATE)
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
-        val diagnostics = CatalogDiagnostics()
+        val diagnostics = CatalogDiagnostics.get(this)
+        logs = diagnostics
+        diagnostics.event("app_create", "restored" to (savedInstanceState != null).asLog(), "sdk" to android.os.Build.VERSION.SDK_INT)
         val model = ViewModelProvider(this)[CatalogPageModel::class.java]
         model.initialize(this, listPrefs.getBoolean("mobile_page", false))
         val repository = CatalogDataRepository(this, lifecycleScope, diagnostics)
         repository.refresh()
         val link = Y115LinkController(this, lifecycleScope, diagnostics)
         linkController = link
-        val positions = CatalogPositionStore(this)
+        val positions = CatalogPositionStore(this, diagnostics)
         val loginMode = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
         val web = CatalogWebController(this, lifecycleScope, model,
@@ -99,12 +102,14 @@ class CatalogActivity : ComponentActivity() {
         fun openSite(url: String) { if (valid(url)) web.open(url) }
         fun openLogin() {
             if (!loginMode.value) {
+                diagnostics.event("login_open")
                 loginReturnUrl.value = browser.url?.takeIf { valid(it) && !it.contains("/login") } ?: SITE
                 web.pauseParsing()
                 loginMode.value = true
             }
         }
         fun finishLogin() {
+            diagnostics.event("login_return")
             CookieManager.getInstance().flush()
             model.clear(clearNavigation = true)
             navPrefs.edit().remove("sections_v4").apply()
@@ -119,7 +124,7 @@ class CatalogActivity : ComponentActivity() {
                 val link115 = linked.settings.enabled
                 val hideOwned = linked.settings.hideOwned
                 val resourceState = ResourceState(db.works, if (link115) linked.mirror else Y115Snapshot())
-                CompositionLocalProvider(LocalResourceState provides resourceState) {
+                CompositionLocalProvider(LocalResourceState provides resourceState, LocalCatalogDiagnostics provides diagnostics) {
                 val ui = rememberSaveable(saver = CatalogUiState.Saver) { CatalogUiState() }
                 var tab by ui.tab
                 var coverColumns by remember { mutableIntStateOf(listPrefs.getInt("cover_columns", if (listPrefs.getBoolean("large_cover", false)) 1 else 3).coerceIn(1, 3)) }
@@ -149,6 +154,7 @@ class CatalogActivity : ComponentActivity() {
                     ui.applyRoute(decision)
                 }
                 fun openCategory(url: String) {
+                    diagnostics.event("category_open", "kind" to SitePolicy.kind(url).ordinal)
                     if (!valid(url)) return
                     ui.enterNative()
                     showNativeRoute(url, resetDirectory = true)
@@ -157,7 +163,11 @@ class CatalogActivity : ComponentActivity() {
                 fun openFilter(url: String) {
                     val current = model.state.value
                     val snapshot = current.snapshot?.takeIf { it.url == current.url }
-                    if (current.loading || !CategoryRepository.canOpen(snapshot, current.url, url)) return
+                    if (current.loading || !CategoryRepository.canOpen(snapshot, current.url, url)) {
+                        diagnostics.event("filter_rejected", "loading" to current.loading.asLog())
+                        return
+                    }
+                    diagnostics.event("filter_apply")
                     val target = Uri.parse(url)
                     val keepChooser = tab == PageTab.LIST && showDirectory &&
                         target.path?.trimEnd('/') == "/tags"
@@ -167,6 +177,7 @@ class CatalogActivity : ComponentActivity() {
                     if (keepSheet) showFilters = true
                 }
                 fun openMovie(card: MovieCard) {
+                    diagnostics.event("detail_open")
                     if (!valid(card.url)) return
                     ui.enterNative()
                     selected = card
@@ -174,11 +185,13 @@ class CatalogActivity : ComponentActivity() {
                     openSite(card.url)
                 }
                 fun openWeb(url: String) {
+                    diagnostics.event("web_mode_open", "kind" to SitePolicy.kind(url).ordinal)
                     if (!valid(url)) return
                     ui.enterWebsite(url)
                     if (browser.url != url) openSite(url)
                 }
                 fun nativePage(url: String) {
+                    diagnostics.event("native_mode_open")
                     val target = url.takeIf(::valid) ?: SITE
                     ui.enterNative()
                     if (!page.loading || browser.url != target) {
@@ -187,6 +200,7 @@ class CatalogActivity : ComponentActivity() {
                     if (browser.url != target) openSite(target)
                 }
                 fun goBackInSite() {
+                    diagnostics.event("navigation_back")
                     if (page.rendererGone) web.reload()
                     else if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
                 }
@@ -197,6 +211,11 @@ class CatalogActivity : ComponentActivity() {
                         }
                         nativePage(url)
                     }
+                }
+                LaunchedEffect(tab) { diagnostics.event("tab_changed", "tab" to tab.ordinal) }
+                LaunchedEffect(showDirectory, webMode, webDetail) { diagnostics.event("display_state", "directory" to showDirectory.asLog(), "web" to webMode.asLog(), "webDetail" to webDetail.asLog()) }
+                LaunchedEffect(showFilters, showSiteMenu, showMagnets) {
+                    diagnostics.event("overlay_state", "filters" to showFilters.asLog(), "menu" to showSiteMenu.asLog(), "resources" to showMagnets.asLog())
                 }
                 LaunchedEffect(page.url) {
                     ui.onRouteChanged(page.url)
@@ -286,6 +305,7 @@ class CatalogActivity : ComponentActivity() {
                                     Text(if (saved) "已收藏" else "收藏")
                                 }
                                 OutlinedButton(onClick = {
+                                    diagnostics.event("page_share")
                                     val share = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, url)
@@ -326,8 +346,9 @@ class CatalogActivity : ComponentActivity() {
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
-                                onImageFailure = { diagnostics.event("image_failed") })
+                                onImageFailure = {})
                             PageTab.SEARCH -> CatalogSearchScreen(search, { search = it }) { value ->
+                                diagnostics.event("search_submit")
                                 ui.selectTab(PageTab.LIST)
                                 showDirectory = false
                                 openSite(SITE.trimEnd('/') + "/search?q=" + Uri.encode(value))
@@ -348,13 +369,14 @@ class CatalogActivity : ComponentActivity() {
                                             web.switchMode()
                                         }
                                     },
-                                    onClearWeb = { browser.clearCache(true); model.clear(); web.reload() },
+                                    onClearWeb = { diagnostics.event("web_cache_clear"); browser.clearCache(true); model.clear(); web.reload() },
                                     onClearCategories = {
+                                        diagnostics.event("category_cache_clear")
                                         model.clear(clearNavigation = true)
                                         navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").remove("sections_v4").apply()
                                         web.reload()
-                                    }, onDiagnostics = ::exportStructureReport, onOpenMovie = ::openMovie, onOpenCategory = ::openCategory,
-                                    onCopy = { item -> getSystemService(ClipboardManager::class.java)
+                                    }, onDiagnostics = ::exportStructureReport, diagnostics = diagnostics, onOpenMovie = ::openMovie, onOpenCategory = ::openCategory,
+                                    onCopy = { item -> diagnostics.event("resource_copy"); getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) })
                             }
                         }
@@ -369,7 +391,7 @@ class CatalogActivity : ComponentActivity() {
                         onDismiss = { showSiteMenu = false })
                 }
                 if (showFilters) CatalogFilterSheet(page, coverColumns, filterExpansion, filterSheetScroll,
-                    onColumns = { value -> coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
+                    onColumns = { value -> diagnostics.event("layout_columns", "columns" to value); coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
                     onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
                     onDismiss = { showFilters = false })
                 if (showMagnets) {
@@ -397,6 +419,7 @@ class CatalogActivity : ComponentActivity() {
                                             Icon(Icons.Default.ChevronRight, contentDescription = "打开操作")
                                         },
                                         modifier = Modifier.clickable {
+                                            diagnostics.event("resource_select")
                                             selectedMagnet = magnet
                                             openError = false
                                         }
@@ -423,9 +446,10 @@ class CatalogActivity : ComponentActivity() {
                                         }
                                         try {
                                             startActivity(target)
+                                            diagnostics.event("resource_open_115")
                                             selectedMagnet = null
                                             showMagnets = false
-                                        } catch (_: android.content.ActivityNotFoundException) { openError = true }
+                                        } catch (_: android.content.ActivityNotFoundException) { diagnostics.event("resource_open_failed"); openError = true }
                                     }) { Text("使用 Y115 打开") }
                                     if (openError) Text(
                                         "未找到能够打开磁力链接的应用，请先安装支持磁力链接的客户端，或复制链接。",
@@ -440,15 +464,18 @@ class CatalogActivity : ComponentActivity() {
                                     }
                                     try {
                                         startActivity(intent)
+                                        diagnostics.event("resource_open_external")
                                         selectedMagnet = null
                                         showMagnets = false
                                     } catch (_: android.content.ActivityNotFoundException) {
+                                        diagnostics.event("resource_open_failed")
                                         openError = true
                                     }
                                 }) { Text("打开") }
                             },
                             dismissButton = {
                                 TextButton(onClick = {
+                                    diagnostics.event("resource_copy")
                                     getSystemService(ClipboardManager::class.java).setPrimaryClip(
                                         ClipData.newPlainText("Magnet", magnet.uri))
                                     selectedMagnet = null

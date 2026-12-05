@@ -33,10 +33,11 @@ internal data class GridPosition(val index: Int, val offset: Int, val anchor: St
 }
 
 /** Keep item identity rather than only an index. The preferences contain hashes, not page URLs. */
-internal class CatalogPositionStore(context: Context) {
+internal class CatalogPositionStore(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val prefs = context.applicationContext.getSharedPreferences("catalog_positions_v1", Context.MODE_PRIVATE)
     fun restore(route: String, keys: List<String>): LazyGridState {
         val position = GridPosition.decode(prefs.getString(positionDigest(route), "").orEmpty()).resolve(keys)
+        diagnostics?.event("position_restore", "index" to position.index, "offset" to position.offset)
         return LazyGridState(position.index, position.offset)
     }
     fun save(route: String, position: GridPosition) {

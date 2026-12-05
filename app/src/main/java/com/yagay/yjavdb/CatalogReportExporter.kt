@@ -41,12 +41,15 @@ internal class CatalogReportExporter(private val activity: ComponentActivity,
     fun export() {
             if (exporting || pendingStructureReport != null || activity.isDestroyed || activity.isFinishing) return
             exporting = true
+            diagnostics.event("log_export")
             val initial = model.state.value
             fun deliver(structure: org.json.JSONObject?) {
                 if (!exporting || activity.isDestroyed || activity.isFinishing) return
-                exporting = false
                 val report = org.json.JSONObject()
-                report.put("schema", 2)
+                report.put("schema", 3)
+                report.put("androidSdk", android.os.Build.VERSION.SDK_INT)
+                report.put("branch", BuildConfig.BUILD_BRANCH)
+                report.put("loggingEnabled", diagnostics.enabled.value)
                 report.put("appVersion", BuildConfig.VERSION_NAME)
                 report.put("revision", BuildConfig.BUILD_REVISION)
                 report.put("mode", if (mobile()) "mobile" else "desktop")
@@ -56,11 +59,17 @@ internal class CatalogReportExporter(private val activity: ComponentActivity,
                 report.put("hasError", initial.error != null)
                 report.put("recognizedTabs", initial.snapshot?.home?.tabs?.size ?: 0)
                 report.put("recognizedFilters", initial.snapshot?.filters?.groups?.size ?: 0)
-                report.put("events", diagnostics.export())
+                report.put("sessionEvents", diagnostics.export())
                 report.put("counts", diagnostics.summary())
                 if (structure != null) report.put("structure", structure)
-                pendingStructureReport = report.toString(2)
-                saveStructureReport.launch("YJavDB-diagnostics-" + System.currentTimeMillis() + ".json")
+                activity.lifecycleScope.launch {
+                    val persisted = withContext(Dispatchers.IO) { diagnostics.persisted() }
+                    if (activity.isDestroyed || activity.isFinishing) return@launch
+                    report.put("events", persisted)
+                    exporting = false
+                    pendingStructureReport = report.toString(2)
+                    saveStructureReport.launch("YJavDB-log-" + System.currentTimeMillis() + ".json")
+                }
             }
             if (initial.rendererGone || initial.loading || login() || initial.error != null ||
                 SitePolicy.kind(initial.url) == PageKind.ACCOUNT || browser.url != initial.url) {
