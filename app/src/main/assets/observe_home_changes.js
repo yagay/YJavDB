@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const regions = '.tabs,[role="tablist"],.filters,.filter,.filter-panel,.filter-buttons,.movie-list-filter,.sort,.sort-options,.buttons,a.button,.pagination,a[rel="next"],a[rel="prev"],.movie-list,.movie-box,.video-list';
+  const regions = '.tabs,[role="tablist"],.filters,.filter,.filter-panel,.filter-buttons,.movie-list-filter,.sort,.sort-options,.buttons,a.button,.pagination,a[rel="next"],a[rel="prev"],.movie-list,.movie-box,.video-list,.video-grid,.grid-list,#videos,.movies,.weekly-recommendations,.recommendations';
   const key = '__yjavdbHomeChanges';
   if (!window[key]) {
     if (!document.documentElement || typeof MutationObserver !== 'function') return true;

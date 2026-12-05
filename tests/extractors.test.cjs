@@ -589,3 +589,58 @@ assert.notDeepEqual(independent.groups[0].path,independent.groups[1].path);
 assert.notEqual(independent.groups[0].id,independent.groups[1].id);
 assert.equal(independent.groups[1].links[0].url,'https://javdb.com/?status=b&order=new');
 console.log('PASS: independent unnamed controls retain separate group identities and exact target URLs');
+
+// Home DOM: a weekly-recommendation list above the actual "All" list.
+// Both use the same card markup; section ownership, not the card class,
+// decides whether the card belongs to the primary results.
+const listSection = (label, marker = 'movie-list') => ({
+  getAttribute:k=>k==='class'?marker:null,
+  matches:selector=>selector.includes('.movie-list'),
+  children:[], parentElement:null,
+  previousElementSibling:label?{matches:()=>true,textContent:label}:null,
+  contains:()=>false,
+  querySelectorAll:()=>[]
+});
+const fixtureCard = (root, id) => ({
+  ...anchorCard,
+  getAttribute:k=>k==='href'?'/v/'+id:null,
+  closest:()=>root,
+  parentElement:root
+});
+const weekly = listSection('每週推薦');
+const mainList = listSection('全部');
+const wCard = fixtureCard(weekly,'fixture-week');
+const mainA = fixtureCard(mainList,'fixture-a');
+const mainB = fixtureCard(mainList,'fixture-b');
+const listDocument = (roots,cards) => ({
+  title:'Catalog', querySelector:()=>null,
+  querySelectorAll:selector=>selector.startsWith('.movie-list,')?roots:cards
+});
+const scoped = run('extract_cards.js',listDocument([weekly,mainList],[wCard,mainA,mainB]),'https://javdb.com/');
+assert.deepEqual(scoped.items.map(item=>item.url),['https://javdb.com/v/fixture-a','https://javdb.com/v/fixture-b']);
+assert.equal(scoped.recommendationCards,1);
+assert.equal(scoped.listSections,2);
+assert.equal(scoped.listSource,1);
+const emptyFiltered = run('extract_cards.js',listDocument([weekly,mainList],[wCard]),'https://javdb.com/?filter=empty');
+assert.equal(emptyFiltered.items.length,0,'An empty primary result must not be replaced by recommendations');
+const early = listSection('');
+const later = listSection('');
+const unlabeled = run('extract_cards.js',listDocument([early,later],[fixtureCard(early,'early'),fixtureCard(later,'later')]),'https://javdb.com/');
+assert.deepEqual(unlabeled.items.map(item=>item.url),['https://javdb.com/v/later']);
+assert.equal(unlabeled.listSource,2);
+const weeklyOnly = run('extract_cards.js',listDocument([weekly],[wCard]),'https://javdb.com/');
+assert.equal(weeklyOnly.items.length,0);
+console.log('PASS: homepage primary results are isolated from weekly recommendations, including empty results');
+
+// A recommendation wrapper immediately before the main list must not lend
+// its heading to the main list.
+const priorRecommendation = {
+  matches:()=>false,
+  querySelector:()=>weekly,
+  children:[{matches:()=>true,textContent:'每週推薦'}]
+};
+const mainAfterWrapper = {...listSection(''),previousElementSibling:priorRecommendation};
+const wrapperResult = run('extract_cards.js',listDocument([weekly,mainAfterWrapper],
+  [wCard,fixtureCard(mainAfterWrapper,'wrapper-main')]),'https://javdb.com/');
+assert.deepEqual(wrapperResult.items.map(item=>item.url),['https://javdb.com/v/wrapper-main']);
+console.log('PASS: independent preceding recommendation wrapper cannot label the main list');

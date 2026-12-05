@@ -104,6 +104,15 @@ internal class PageParserEngine(context: Context, private val diagnostics: Catal
         val failures = root.optInt("failures")
         if (blocked) return PageSnapshot(url, kind, status = message, blocked = true,
             failedExtractors = failures, elapsedMs = elapsed)
+        val cardMeta = parse("cards") { JSONObject(it) }
+        if (cardMeta != null) diagnostics?.event("list_scope",
+            "source" to cardMeta.optInt("listSource"),
+            "sections" to cardMeta.optInt("listSections"),
+            "selectedSections" to cardMeta.optInt("selectedSections"),
+            "recommendation" to cardMeta.optInt("recommendationCards"),
+            "hidden" to cardMeta.optInt("hiddenCards"),
+            "scanned" to cardMeta.optInt("scanned"),
+            "results" to (cardMeta.optJSONArray("items")?.length() ?: 0))
         val listing = parse("cards", MovieListing::parse)?.takeIf { it.url == url }?.let {
             it.copy(cards = it.cards.filter { card -> valid(card.url) },
                 nextUrl = it.nextUrl.takeIf(::valid).orEmpty())
