@@ -56,6 +56,11 @@ class MainActivity : Activity() {
     private val covers = object : LruCache<String, Bitmap>(24) {}
     private var listing: MovieListing? = null
     private var siteNavigation: SiteNavigation? = null
+    private var categoryQuery = ""
+    private val expandedCategoryPaths = mutableSetOf<List<String>>()
+    private var categoryRefresh: (() -> Unit)? = null
+    private var navigationReady = false
+    private var navigationRequest = 0
     private var lastMainFrameError: String = "无"
 
     private fun px(dp: Int): Int = (dp * resources.displayMetrics.density + .5f).toInt()
@@ -82,6 +87,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        siteNavigation = try {
+            prefs.getString("category_cache_v2", null)?.let { SiteNavigation.parse(it) }
+        } catch (_: Exception) {
+            log("Category cache invalid; will rebuild")
+            null
+        }
         window.statusBarColor = Color.rgb(245, 246, 248)
         window.navigationBarColor = Color.rgb(245, 246, 248)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -154,6 +165,8 @@ class MainActivity : Activity() {
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 pageGeneration++
+                navigationReady = false
+                lastMainFrameError = "无"
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null) return
@@ -171,9 +184,20 @@ class MainActivity : Activity() {
                     extractDetails()
                 }
                 log("Page loaded: ${Uri.parse(url).host ?: "unknown"}")
+                if (isSite(url) && web.url == url && lastMainFrameError == "无") {
+                    navigationReady = true
+                    extractSiteNavigation(false)
+                    val generation = pageGeneration
+                    // One bounded retry for navigation rendered after onPageFinished.
+                    root.postDelayed({
+                        if (!isDestroyed && !isFinishing && generation == pageGeneration &&
+                            web.url == url && navigationReady) extractSiteNavigation(false)
+                    }, 1000)
+                }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
                 if (request?.isForMainFrame == true) {
+                    navigationReady = false
                     lastMainFrameError = "网络错误 ${error?.errorCode}"
                     log("Main frame: $lastMainFrameError")
                     message("网页加载失败，请检查网络或在外部浏览器打开")
@@ -182,6 +206,7 @@ class MainActivity : Activity() {
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: android.webkit.WebResourceResponse?) {
                 if (request?.isForMainFrame == true) {
                     val status = response?.statusCode ?: 0
+                    navigationReady = false
                     lastMainFrameError = "HTTP $status"
                     log("Main frame HTTP $status")
                     if (status == 403 || status == 429) message("网站暂时限制访问，请稍后通过正常网页浏览重试")
@@ -236,6 +261,7 @@ class MainActivity : Activity() {
     }
     private fun showTab(tab: String) {
         current = tab
+        categoryRefresh = null
         content.removeAllViews()
         if (tab == "browser") {
             (browserPane.parent as? ViewGroup)?.removeView(browserPane)
@@ -273,24 +299,7 @@ class MainActivity : Activity() {
         addWeighted(actions, button("查看片单") { showTab("catalog") })
         list.addView(actions)
 
-        list.addView(label("网站分类", 18f))
-        val navData = siteNavigation
-        if (navData != null && navData.links.isNotEmpty()) {
-            // Two-column category grid avoids full-width buttons consuming the whole screen.
-            navData.links.take(20).chunked(2).forEach { pair ->
-                val categoryRow = row()
-                pair.forEach { link ->
-                    addWeighted(categoryRow, button(link.title.take(20)) {
-                        if (isSite(link.url)) { showTab("browser"); web.loadUrl(link.url) }
-                    })
-                }
-                if (pair.size == 1) categoryRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                list.addView(categoryRow)
-            }
-        } else {
-            list.addView(label("打开网站首页后，可按需读取网站实际提供的分类入口。", 12f))
-        }
-        list.addView(button("读取当前网页的分类") { extractSiteNavigation() })
+        showCategorySection(list)
 
         val catalog = listing
         if (catalog != null && catalog.cards.isNotEmpty()) {
@@ -311,27 +320,115 @@ class MainActivity : Activity() {
             list.addView(button(page.title.take(48)) { showTab("browser"); web.loadUrl(page.url) })
         }
         list.addView(button("查看全部历史记录") { showTab("history") })
-        list.addView(label("所有网站分类均从当前网页读取，不预设未经验证的接口地址。", 11f))
+        list.addView(label("分类来自实际网页，自动合并本地缓存，不预设未经验证的接口地址。", 11f))
     }
 
-    private fun extractSiteNavigation() {
-        val url = web.url ?: return
-        if (!isSite(url)) { message("请先打开 JavDB 页面"); return }
+    private fun showCategorySection(list: LinearLayout) {
+        list.addView(label("网站分类", 18f))
+        val search = EditText(this).apply {
+            isSingleLine = true
+            hint = "搜索分类"
+            setText(categoryQuery)
+            textSize = 14f
+        }
+        list.addView(search)
+        val actions = row()
+        addWeighted(actions, button("刷新当前页分类") { extractSiteNavigation(true) })
+        addWeighted(actions, button("打开网站首页") { showTab("browser"); web.loadUrl(home) })
+        list.addView(actions)
+        val result = column()
+        list.addView(result)
+        val refresh = {
+            result.removeAllViews()
+            val all = siteNavigation
+            if (all == null || all.links.isEmpty()) {
+                result.addView(label("暂无分类，请先正常加载网页，分类会自动读取。", 12f))
+            } else {
+                val filtered = all.matching(categoryQuery)
+                result.addView(label("显示 ${filtered.size} / ${all.links.size} 个分类入口", 12f))
+                if (filtered.isEmpty()) result.addView(label("没有符合搜索条件的分类", 12f))
+                else renderCategoryGroups(result, filtered, emptyList())
+            }
+        }
+        categoryRefresh = refresh
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                categoryQuery = s?.toString().orEmpty()
+                refresh()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        refresh()
+    }
+
+    private fun renderCategoryGroups(
+        target: LinearLayout, links: List<SiteLink>, path: List<String>
+    ) {
+        val direct = links.filter { it.group.size <= path.size }
+        direct.chunked(2).forEach { pair ->
+            val r = row()
+            pair.forEach { link ->
+                addWeighted(r, button(link.title) {
+                    if (isSite(link.url)) { showTab("browser"); web.loadUrl(link.url) }
+                }.apply { setSingleLine(false) })
+            }
+            if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            target.addView(r)
+        }
+        val groups = links.filter { it.group.size > path.size }.groupBy { it.group[path.size] }
+        groups.forEach { (name, entries) ->
+            val next = path + name
+            val children = column().apply { setPadding(px(10), 0, 0, 0) }
+            val expanded = categoryQuery.isNotBlank() || next in expandedCategoryPaths
+            val toggle = button("${if (expanded) "▾" else "▸"} $name (${entries.size})") {
+                if (children.visibility == View.VISIBLE) {
+                    expandedCategoryPaths.remove(next)
+                    children.visibility = View.GONE
+                } else {
+                    expandedCategoryPaths.add(next)
+                    if (children.childCount == 0) renderCategoryGroups(children, entries, next)
+                    children.visibility = View.VISIBLE
+                }
+                val head = target.getChildAt(target.indexOfChild(children) - 1) as Button
+                head.text = "${if (children.visibility == View.VISIBLE) "▾" else "▸"} $name (${entries.size})"
+            }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL; setSingleLine(false) }
+            target.addView(toggle)
+            target.addView(children)
+            children.visibility = if (expanded) View.VISIBLE else View.GONE
+            if (expanded) renderCategoryGroups(children, entries, next)
+        }
+    }
+
+    private fun extractSiteNavigation(manual: Boolean) {
+        val url = web.url
+        if (url == null || !isSite(url) || !navigationReady) {
+            if (manual) message("请等待网站页面正常加载后再刷新分类")
+            return
+        }
         val generation = pageGeneration
+        val request = ++navigationRequest
         val script = assets.open("extract_navigation.js").bufferedReader().use { it.readText() }
         web.evaluateJavascript(script) { encoded ->
-            if (isFinishing || isDestroyed || generation != pageGeneration || web.url != url) return@evaluateJavascript
+            if (isFinishing || isDestroyed || generation != pageGeneration ||
+                request != navigationRequest || web.url != url || !navigationReady) return@evaluateJavascript
             try {
                 val raw = JSONArray("[$encoded]").getString(0)
                 val parsed = SiteNavigation.parse(raw)
                 if (parsed.url != url || !isSite(parsed.url)) return@evaluateJavascript
-                siteNavigation = parsed.copy(links = parsed.links.filter { isSite(it.url) })
-                log("Manual navigation extraction: ${siteNavigation?.links?.size ?: 0} links")
-                if (current == "home") showTab("home")
-                message("已读取 ${siteNavigation?.links?.size ?: 0} 个分类入口")
+                val old = siteNavigation
+                val merged = old?.merge(parsed) ?: parsed
+                log("Navigation: examined=${parsed.examined}, accepted=${parsed.links.size}, rejected=${parsed.rejected}, duplicates=${parsed.duplicates}, total=${merged.links.size}")
+                // An empty or failed read never erases the existing category cache.
+                if (parsed.links.isNotEmpty() && old?.links != merged.links) {
+                    siteNavigation = merged
+                    prefs.edit().putString("category_cache_v2", merged.toJson()).apply()
+                    categoryRefresh?.invoke()
+                }
+                if (manual) message("本页 ${parsed.links.size} 个入口，累计 ${merged.links.size} 个")
             } catch (error: Exception) {
                 log("Navigation extraction failed: ${error.javaClass.simpleName}")
-                message("当前页面没有可识别的分类导航")
+                if (manual) message("分类读取失败，已保留原有分类")
             }
         }
     }
@@ -501,6 +598,17 @@ class MainActivity : Activity() {
             } else prefs.getString("mobile_ua", web.settings.userAgentString)
             web.reload()
         }
+        list.addView(button("清除分类缓存") {
+            confirm("确定清除本地分类缓存？") {
+                navigationRequest++
+                siteNavigation = null
+                expandedCategoryPaths.clear()
+                categoryQuery = ""
+                prefs.edit().remove("category_cache_v2").apply()
+                log("Category cache cleared")
+                message("分类缓存已清除，下次加载网页时会重新读取")
+            }
+        })
         list.addView(button("清除网页缓存") { web.clearCache(true); message("已清除缓存") })
         list.addView(button("清除登录 Cookie（会退出网站账号）") {
             confirm("确定清除 Cookie 并退出网站登录？") {

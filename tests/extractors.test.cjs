@@ -30,3 +30,37 @@ const nav=run('extract_navigation.js',{
 assert.equal(nav.links.length,1);
 assert.equal(nav.links[0].url,'https://javdb.com/actors');
 console.log('PASS: magnet extraction, malformed links, same-site navigation');
+
+// Category extraction must not silently truncate or discard group context.
+const anchor = (href, title, parent = null) => ({
+  textContent: title,
+  getAttribute: key => key === 'href' ? href : null,
+  parentElement: parent,
+  closest: () => null
+});
+const categoryGroup = label => ({
+  matches: selector => selector.includes('.categories'),
+  getAttribute: key => key === 'aria-label' ? label : null,
+  parentElement: null,
+  children: []
+});
+const outer = categoryGroup('Parent');
+const inner = categoryGroup('Child');
+inner.parentElement = outer;
+const rows = Array.from({length: 85}, (_, i) => anchor('/catalog?tag=' + i + '&sort=latest', 'Category ' + i, inner));
+rows.push(anchor('/catalog?tag=0&sort=latest', 'Duplicate', inner));
+rows.push(anchor('/catalog?tag=0&sort=latest', 'Other group', categoryGroup('Other')));
+rows.push(anchor('https://evil.example/path', 'External'));
+rows.push(anchor('https://bad.javdb.com@evil.example/path', 'Bad host'));
+rows.push(anchor('/logout', 'Logout'));
+rows.push(anchor('/v/abc', 'Record'));
+rows.push(anchor('#', 'Fragment'));
+const complete = run('extract_navigation.js', {querySelectorAll: () => rows});
+assert.equal(complete.links.length, 86);
+assert.equal(complete.examined, 92);
+assert.equal(complete.duplicates, 1);
+assert.equal(complete.rejected, 5);
+assert.deepEqual(complete.links[0].group, ['页面分类', 'Parent', 'Child']);
+assert.equal(complete.links[84].url, 'https://javdb.com/catalog?tag=84&sort=latest');
+assert.deepEqual(complete.links[85].group, ['页面分类', 'Other']);
+console.log('PASS: 85+ entries, hierarchy, preserved parameters, group-scoped deduplication, rejected actions and external links');
