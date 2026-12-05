@@ -644,3 +644,14 @@ const wrapperResult = run('extract_cards.js',listDocument([weekly,mainAfterWrapp
   [wCard,fixtureCard(mainAfterWrapper,'wrapper-main')]),'https://javdb.com/');
 assert.deepEqual(wrapperResult.items.map(item=>item.url),['https://javdb.com/v/wrapper-main']);
 console.log('PASS: independent preceding recommendation wrapper cannot label the main list');
+
+// Session detection checks site controls, not cookie presence or account data.
+const accountFixture = ({logout=false,password=false,login=false}={}) => ({
+  querySelector:selector=>selector.includes('input[type="password"]')?(password?{}:null):
+    selector.includes('/logout')?(logout?{}:null):selector.includes('header a')?(login?{}:null):null
+});
+assert.equal(run('detect_account_session.js',accountFixture({logout:true}),'https://javdb.com/'),'signed_in');
+assert.equal(run('detect_account_session.js',accountFixture({password:true}),'https://javdb.com/login'),'signed_out');
+assert.equal(run('detect_account_session.js',accountFixture({login:true}),'https://javdb.com/'),'signed_out');
+assert.equal(run('detect_account_session.js',accountFixture(),'https://javdb.com/'),'unknown');
+console.log('PASS: session detection distinguishes authenticated, signed-out and unknown');

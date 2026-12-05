@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
@@ -48,9 +47,10 @@ class CatalogActivity : ComponentActivity() {
     private var controller: CatalogWebController? = null
     private var linkController: Y115LinkController? = null
     private var logs: CatalogDiagnostics? = null
+    private var accountSession: AccountSession? = null
     override fun onResume() { super.onResume(); logs?.event("app_resume"); linkController?.resume() }
-    override fun onStop() { logs?.event("app_stop"); linkController?.pause(); super.onStop() }
-    override fun onDestroy() { logs?.event("app_destroy"); controller?.destroy(); controller = null; linkController = null; super.onDestroy() }
+    override fun onStop() { logs?.event("app_stop"); accountSession?.scheduleFlush(3); linkController?.pause(); super.onStop() }
+    override fun onDestroy() { logs?.event("app_destroy"); accountSession?.scheduleFlush(4); controller?.destroy(); controller = null; linkController = null; super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) {
         controller?.currentRoute()?.takeIf(::valid)?.let { outState.putString("catalog_route", it) }
         super.onSaveInstanceState(outState)
@@ -72,6 +72,8 @@ class CatalogActivity : ComponentActivity() {
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val diagnostics = CatalogDiagnostics.get(this)
         logs = diagnostics
+        val session = AccountSession(this, diagnostics)
+        accountSession = session
         diagnostics.event("app_create", "restored" to (savedInstanceState != null).asLog(), "sdk" to android.os.Build.VERSION.SDK_INT)
         val model = ViewModelProvider(this)[CatalogPageModel::class.java]
         model.initialize(this, listPrefs.getBoolean("mobile_page", false))
@@ -81,9 +83,10 @@ class CatalogActivity : ComponentActivity() {
         linkController = link
         val positions = CatalogPositionStore(this, diagnostics)
         val loginMode = mutableStateOf(false)
+        val loginFinishing = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
         val web = CatalogWebController(this, lifecycleScope, model,
-            { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value }, diagnostics,
+            { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value }, diagnostics, session,
             onSnapshot = { snapshot ->
                 if (snapshot.kind == PageKind.DETAIL) repository.observe(snapshot)
                 model.state.value.navigation?.let {
@@ -109,18 +112,27 @@ class CatalogActivity : ComponentActivity() {
             }
         }
         fun finishLogin() {
+            if (!loginMode.value || loginFinishing.value) return
+            loginFinishing.value = true
             diagnostics.event("login_return")
-            CookieManager.getInstance().flush()
-            model.clear(clearNavigation = true)
-            navPrefs.edit().remove("sections_v4").apply()
-            loginMode.value = false
-            web.open(loginReturnUrl.value.takeIf { valid(it) } ?: SITE)
+            lifecycleScope.launch {
+                try {
+                    session.flush(5)
+                    if (!loginMode.value || isDestroyed || isFinishing) return@launch
+                    session.checking()
+                    model.clear(clearNavigation = true)
+                    navPrefs.edit().remove("sections_v4").apply()
+                    loginMode.value = false
+                    web.open(loginReturnUrl.value.takeIf { valid(it) } ?: SITE)
+                } finally { loginFinishing.value = false }
+            }
         }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
                 val page by model.state.collectAsState()
                 val db by repository.state.collectAsState()
                 val linked by link.state.collectAsState()
+                val accountStatus by session.status.collectAsState()
                 val link115 = linked.settings.enabled
                 val hideOwned = linked.settings.hideOwned
                 val resourceState = ResourceState(db.works, if (link115) linked.mirror else Y115Snapshot())
@@ -213,6 +225,7 @@ class CatalogActivity : ComponentActivity() {
                 LaunchedEffect(incomingLink) {
                     incomingLink?.let { (_, url) ->
                         if (loginMode.value) {
+                            session.scheduleFlush(6)
                             loginMode.value = false
                         }
                         nativePage(url)
@@ -291,8 +304,12 @@ class CatalogActivity : ComponentActivity() {
                         if (page.rendererGone) {
                             CatalogEmptyState(false, page.error, page.pageStatus, Modifier.weight(1f), web::reload)
                         } else if (loginMode.value) {
+                            val loginEntry = remember { if (accountStatus == AccountStatus.SIGNED_IN) SITE else SITE + "login" }
                             OfficialLoginPanel(
-                                loginUrl = SITE + "login",
+                                loginUrl = loginEntry,
+                                session = session,
+                                userAgent = browser.settings.userAgentString,
+                                finishing = loginFinishing.value,
                                 isAllowed = ::valid,
                                 onDone = ::finishLogin,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
@@ -366,7 +383,7 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.MINE -> {
                                 LaunchedEffect(tab) { repository.refresh() }
                                 CatalogSettingsScreen(db, linked, mobilePage, page.loading,
-                                    browser.settings.userAgentString, link::update, link::refresh, ::openLogin,
+                                    browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     onMobilePage = { value ->
                                         if (mobilePage != value && !page.loading) {
                                             mobilePage = value

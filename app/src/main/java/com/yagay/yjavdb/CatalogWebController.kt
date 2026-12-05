@@ -11,7 +11,7 @@ import kotlinx.coroutines.*
 internal class CatalogWebController(
     context: Context, private val scope: CoroutineScope, private val model: CatalogPageModel,
     private val mobile: () -> Boolean, private val login: () -> Boolean,
-    private val diagnostics: CatalogDiagnostics, private val onSnapshot: (PageSnapshot) -> Unit,
+    private val diagnostics: CatalogDiagnostics, private val session: AccountSession, private val onSnapshot: (PageSnapshot) -> Unit,
     private val onVisit: (String, String) -> Unit, private val onRendererRetry: () -> Unit
 ) {
     private val parser = PageParserEngine(context, diagnostics)
@@ -39,9 +39,7 @@ internal class CatalogWebController(
         settings.mediaPlaybackRequiresUserGesture = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.userAgentString = userAgent()
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        session.configure(this, userAgent())
         webChromeClient = WebChromeClient()
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
@@ -69,6 +67,8 @@ internal class CatalogWebController(
                 if (failed || login()) return
                 model.finish(url, view.canGoBack(), view.canGoForward())
                 diagnostics.event("page_loaded", "ms" to (android.os.SystemClock.elapsedRealtime() - startedAt))
+                val expected = generation
+                session.probe(view, url, stillCurrent = { !destroyed && !rendererLost && !login() && generation == expected })
                 hydrate()
             }
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
@@ -91,9 +91,7 @@ internal class CatalogWebController(
             }
         }
     }
-    private fun userAgent(): String = if (mobile()) WebSettings.getDefaultUserAgent(ctx) else
-        WebSettings.getDefaultUserAgent(ctx).replace(Regex("\\(Linux; Android[^)]*\\)"), "(Windows NT 10.0; Win64; x64)")
-            .replace(" Mobile Safari/", " Safari/")
+    private fun userAgent(): String = catalogUserAgent(ctx, mobile())
     private fun invalidate() { generation++; parseJob?.cancel(); hydration?.cancel(); parseJob = null }
     private fun fail(url: String, message: String) {
         if (model.state.value.url != url) return

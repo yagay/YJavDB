@@ -139,3 +139,7 @@ List positions store a hashed item anchor, offset and timestamp; existing numeri
 ### Persistent diagnostic log
 
 My > Logs and diagnostics supports recording, exporting and clearing local logs. JSONL files rotate at 512 KiB, retaining at most about 1 MiB; export includes prior sessions, current event counts, app version and redacted structure where available. Fixed event identifiers and numerical metadata record lifecycle, navigation, filters, extractor timing, network errors, covers, login state hints, database operations, and Y115 sync. No cookies, passwords, resource URLs, search text, titles, or exception messages are intentionally logged. A forced process kill can lose events still queued for disk.
+
+### Account session retention
+
+Login and browsing WebViews share the same CookieManager, DOM storage configuration and current user agent. The cookie jar is flushed asynchronously after confirmed sign-in, when returning from login, and when leaving the app. The account setting reports actual website session indicators rather than cookie presence. No credentials or cookie values are copied into preferences or logs, and server-defined expiration remains unchanged.

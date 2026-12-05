@@ -18,6 +18,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 @Composable
 internal fun OfficialLoginPanel(
     loginUrl: String,
+    session: AccountSession,
+    userAgent: String,
+    finishing: Boolean,
     isAllowed: (String) -> Boolean,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
@@ -29,7 +32,8 @@ internal fun OfficialLoginPanel(
     var progress by remember { mutableIntStateOf(0) }
     var sessionHint by remember { mutableStateOf("请在网页完成登录；返回 App 后会重新加载会话。") }
     val allow by rememberUpdatedState(isAllowed)
-    val login = remember(context, loginUrl) {
+    val active = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+    val login = remember(context, loginUrl, userAgent) {
         createLightWebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -39,8 +43,7 @@ internal fun OfficialLoginPanel(
             settings.loadWithOverviewMode = true
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            session.configure(this, userAgent)
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     progress = newProgress
@@ -60,17 +63,12 @@ internal fun OfficialLoginPanel(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
                     diagnostics?.event("login_page_finish")
-                    view?.evaluateJavascript("""(() => {
-                        const signedIn = !!document.querySelector('a[href*="/logout"], form[action*="/logout"]');
-                        const form = !!document.querySelector('input[type="password"]');
-                        return signedIn ? "signed_in" : form ? "form" : "unknown";
-                    })()""") { result ->
-                        if (view?.url != url) return@evaluateJavascript
-                        diagnostics?.event("login_session_hint", "status" to when { result.orEmpty().contains("signed_in") -> 1; result.orEmpty().contains("form") -> 2; else -> 0 })
-                        sessionHint = when {
-                            result.orEmpty().contains("signed_in") -> "检测到网站退出登录入口，可以返回 App。"
-                            result.orEmpty().contains("form") -> "登录表单仍显示，请完成网站登录。"
-                            else -> "无法确认登录状态，请在网页确认后返回 App。"
+                    if (view != null && url != null) session.probe(view, url, stillCurrent = { active.get() }) { result ->
+                        diagnostics?.event("login_session_hint", "status" to result.ordinal)
+                        sessionHint = when (result) {
+                            AccountStatus.SIGNED_IN -> "网站已确认登录，可以返回 App。"
+                            AccountStatus.SIGNED_OUT -> "请完成官方登录；如有保持登录选项，请勾选。"
+                            AccountStatus.UNKNOWN -> "暂时无法确认登录状态，请在网页确认后返回 App。"
                         }
                     }
                     // Report rendering metadata only; never collect form values or cookies.
@@ -114,7 +112,8 @@ internal fun OfficialLoginPanel(
         }
         AndroidView(factory = { login }, modifier = Modifier.fillMaxWidth().weight(1f),
             onRelease = { view ->
-                CookieManager.getInstance().flush()
+                active.set(false)
+                session.scheduleFlush(7)
                 view.stopLoading()
                 view.webChromeClient = null
                 view.webViewClient = WebViewClient()
@@ -132,10 +131,8 @@ internal fun OfficialLoginPanel(
                     loading = true
                     if (login.url.isNullOrBlank()) login.loadUrl(loginUrl) else login.reload()
                 }, modifier = Modifier.weight(1f)) { Text("刷新登录页") }
-                Button(onClick = {
-                    CookieManager.getInstance().flush()
-                    onDone()
-                }, modifier = Modifier.weight(1f)) { Text("返回 App") }
+                Button(onClick = onDone, enabled = !loading && !finishing,
+                    modifier = Modifier.weight(1f)) { Text(if (finishing) "正在保存" else "返回 App") }
             }
         }
     }

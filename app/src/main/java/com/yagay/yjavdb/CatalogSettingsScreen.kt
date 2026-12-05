@@ -37,7 +37,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 @Composable
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
-    onLinkRefresh: () -> Unit, onLogin: () -> Unit, onMobilePage: (Boolean) -> Unit,
+    onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, onMobilePage: (Boolean) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
@@ -45,7 +45,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         item {
             SettingsSection("账号", openSection == "account", { openSection = if (openSection == "account") "" else "account" }) {
                 ListItem(headlineContent = { Text("JavDB 账号") },
-                    supportingContent = { Text("通过官方登录页登录或刷新会话") },
+                    supportingContent = { Text(accountStatus.label + " · 点击管理账号") },
                     leadingContent = { Icon(Icons.Default.AccountCircle, null) },
                     modifier = Modifier.clickable(onClick = onLogin))
             }
