@@ -49,11 +49,24 @@ internal fun MobilePortal(
     rankingMode: Boolean,
     onOpen: (String) -> Unit,
     onFilters: () -> Unit,
+    onPrimary: (String) -> Unit = onOpen,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val url = currentUrl.substringBefore('?').trimEnd('/')
         val isTagsPage = runCatching { java.net.URI(currentUrl).path.trimEnd('/') == "/tags" }.getOrDefault(false)
         if (isTagsPage) {
+            val mainEntries = navigation?.categories.orEmpty().filter {
+                runCatching { java.net.URI(it.url).path.trimEnd('/') == "/tags" }.getOrDefault(false)
+            }.distinctBy { it.url }
+            if (mainEntries.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mainEntries.forEach { entry ->
+                        FilterChip(selected = entry.url == currentUrl,
+                            onClick = { onPrimary(entry.url) }, label = { Text(entry.title) })
+                    }
+                }
+            }
             Text("标签筛选", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 14.dp, top = 8.dp))
@@ -91,7 +104,7 @@ internal fun MobilePortal(
             if (isTagsPage) {
                 // The site's default tag category is Censored. Never derive this
                 // destination from unrelated navbar/actor links.
-                AssistChip(onClick = { onOpen("https://javdb.com/tags") },
+                AssistChip(onClick = { onPrimary("https://javdb.com/tags") },
                     label = { Text("清除条件") })
             }
             if (!isTagsPage && !rankingMode) {
@@ -146,118 +159,82 @@ internal fun NativeSiteMenu(
                         trailingContent = { Icon(Icons.Default.ChevronRight, null) },
                         modifier = Modifier.clickable { onOpen(entry.url) })
                 }
-                val categoryEntries = navigation?.categories.orEmpty()
                 val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
-                    link.path.isEmpty() && mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
-                }
-                val sections = (categoryEntries.map { "内容分类" to it } + dynamic.map { "网站其他栏目" to it })
-                    .groupBy { listOf(it.first) + it.second.path }
-                    .map { (path, entries) ->
-                        FilterGroup(path.last(), entries.map { (_, link) ->
-                            FilterLink(link.title, link.url, false)
-                        }, path)
+                    mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
+                }.distinctBy { it.url }
+                if (dynamic.isNotEmpty()) {
+                    item { Text("其他网站栏目", style = MaterialTheme.typography.titleMedium) }
+                    items(dynamic, key = { it.url }) { link ->
+                        ListItem(headlineContent = { Text(link.title) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                            modifier = Modifier.clickable { onOpen(link.url) })
                     }
-                if (sections.isNotEmpty()) item { CategoryFilterGroups(sections, onOpen) }
+                }
             }
         }
     }
 }
-
-private class FilterTreeNode(val title: String) {
-    val children = linkedMapOf<String, FilterTreeNode>()
-    val links = linkedMapOf<Pair<String, String>, FilterLink>()
-}
-
-private fun filterTree(groups: List<FilterGroup>, query: String): FilterTreeNode {
-    val root = FilterTreeNode("")
-    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    groups.forEach { group ->
-        val path = group.path.ifEmpty { listOf(group.title) }
-        val visible = group.links.filter { option ->
-            terms.all { (path.joinToString(" ") + " " + option.title).contains(it, ignoreCase = true) }
-        }
-        if (visible.isNotEmpty()) {
-            var node = root
-            path.forEach { title -> node = node.children.getOrPut(title) { FilterTreeNode(title) } }
-            visible.forEach { option -> node.links[option.id to option.url] = option }
-        }
-    }
-    return root
-}
-
-private fun FilterTreeNode.optionCount(): Int =
-    links.size + children.values.sumOf { it.optionCount() }
-
-private fun FilterTreeNode.hasSelected(): Boolean =
-    links.values.any { it.selected } || children.values.any { it.hasSelected() }
 
 @Composable
-private fun FilterTreeBranch(
-    node: FilterTreeNode,
-    path: List<String>,
-    searching: Boolean,
-    expanded: MutableMap<List<String>, Boolean>,
-    onOpen: (String) -> Unit
-) {
-    val open = if (searching) expanded[path] != false else expanded[path] ?: node.hasSelected()
-    TextButton(onClick = { expanded[path] = !open }, modifier = Modifier.fillMaxWidth()) {
-        Text((if (open) "▾ " else "▸ ") + node.title + " (" + node.optionCount() + ")",
-            modifier = Modifier.weight(1f))
-    }
-    if (open) {
-        Column(Modifier.fillMaxWidth().padding(start = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            node.children.values.forEach { child ->
-                key(child.title) {
-                    FilterTreeBranch(child, path + child.title, searching, expanded, onOpen)
-                }
-            }
-            node.links.values.toList().chunked(2).forEach { options ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    options.forEach { option ->
-                        when (option.kind) {
-                            ControlKind.SINGLE, ControlKind.SORT -> Row(
-                                Modifier.weight(1f).clickable { onOpen(option.url) },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(selected = option.selected, onClick = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(option.title)
-                            }
-                            ControlKind.MULTIPLE -> Row(
-                                Modifier.weight(1f).clickable { onOpen(option.url) },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = option.selected, onCheckedChange = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(option.title)
-                            }
-                            ControlKind.LINK -> FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
-                                modifier = Modifier.weight(1f), label = { Text(option.title) })
-                        }
-                    }
-                    if (options.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
+private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+    when (option.kind) {
+        ControlKind.SINGLE, ControlKind.SORT -> Row(
+            modifier.clickable { onOpen(option.url) }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(selected = option.selected, onClick = null)
+            Spacer(Modifier.width(8.dp))
+            Text(option.title)
         }
+        ControlKind.MULTIPLE, ControlKind.LINK ->
+            FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
+                modifier = modifier, label = { Text(option.title) })
     }
 }
 
 @Composable
 internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val expanded = remember { mutableStateMapOf<List<String>, Boolean>() }
-    val searchExpanded = remember(query) { mutableStateMapOf<List<String>, Boolean>() }
-    val tree = remember(groups, query) { filterTree(groups, query) }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    val filters = groups.filter { it.role == GroupRole.FILTER }
+    val sorting = groups.filter { it.role == GroupRole.SORT }
+    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val visible = filters.mapNotNull { group ->
+        val matches = group.links.filter { link ->
+            terms.all { (group.title + " " + link.title).contains(it, ignoreCase = true) }
+        }
+        if (matches.isEmpty()) null else group.copy(links = matches)
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(value = query, onValueChange = { query = it },
+        if (filters.isNotEmpty()) OutlinedTextField(query, { query = it },
             label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (tree.children.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
-        tree.children.values.forEach { node ->
-            key(node.title) {
-                FilterTreeBranch(node, listOf(node.title), query.isNotBlank(),
-                    if (query.isNotBlank()) searchExpanded else expanded, onOpen)
+        if (visible.isEmpty() && sorting.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
+        visible.forEach { group ->
+            key(group.id) {
+                val open = query.isNotBlank() || expanded == group.id
+                val selected = group.links.count { it.selected }
+                TextButton(onClick = { expanded = if (open) null else group.id }, modifier = Modifier.fillMaxWidth()) {
+                    Text(group.title + " (" + group.links.size + ")" +
+                        if (selected > 0) " · 已选 $selected" else "", modifier = Modifier.weight(1f))
+                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+                if (open) {
+                    group.links.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { option -> BusinessOption(option, onOpen, Modifier.weight(1f)) }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+        if (sorting.isNotEmpty()) {
+            Text("排序", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            sorting.forEach { group ->
+                if (sorting.size > 1) Text(group.title, style = MaterialTheme.typography.labelMedium)
+                group.links.forEach { option -> BusinessOption(option, onOpen, Modifier.fillMaxWidth()) }
             }
         }
     }

@@ -10,7 +10,7 @@ fun buildLiteral(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"
 android {
  namespace = "com.yagay.yjavdb"
  compileSdk = 35
- defaultConfig { applicationId = "com.yagay.yjavdb"; minSdk = 26; targetSdk = 34; versionCode = 12; versionName = "0.9.3-test"; buildConfigField("String", "BUILD_BRANCH", buildLiteral(buildBranch)); buildConfigField("String", "BUILD_REVISION", buildLiteral(buildRevision)) }
+ defaultConfig { applicationId = "com.yagay.yjavdb"; minSdk = 26; targetSdk = 34; versionCode = 13; versionName = "0.9.4-test"; buildConfigField("String", "BUILD_BRANCH", buildLiteral(buildBranch)); buildConfigField("String", "BUILD_REVISION", buildLiteral(buildRevision)) }
  buildTypes { release { isMinifyEnabled = false }; debug { versionNameSuffix = "-debug" } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }

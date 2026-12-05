@@ -19,8 +19,8 @@ internal fun isSiteSectionLink(link: SiteLink): Boolean {
 }
 data class SiteNavigation(val url: String, val links: List<SiteLink>, val categories: List<SiteLink> = emptyList()) {
     fun merge(other: SiteNavigation): SiteNavigation = other.copy(
-        links = (other.links + links).distinctBy { Triple(it.path, it.title, it.url) },
-        categories = (other.categories + categories).distinctBy { Triple(it.path, it.title, it.url) }
+        links = other.links.ifEmpty { links }.distinctBy { it.url },
+        categories = other.categories.ifEmpty { categories }.distinctBy { it.url }
     )
     fun toJson(): String = JSONObject().apply {
         put("url", url)

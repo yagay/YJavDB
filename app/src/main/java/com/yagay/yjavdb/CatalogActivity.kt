@@ -109,7 +109,7 @@ class CatalogActivity : ComponentActivity() {
         var parseSequence = 0
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val navigation = mutableStateOf<SiteNavigation?>(runCatching {
-            navPrefs.getString("sections_v2", null)?.let { SiteNavigation.parse(it) }
+            navPrefs.getString("sections_v3", null)?.let { SiteNavigation.parse(it) }
         }.getOrNull())
         val movieList = mutableStateOf<MovieListing?>(null)
         val details = mutableStateOf<MovieDetails?>(null)
@@ -180,7 +180,7 @@ class CatalogActivity : ComponentActivity() {
                                 categories = it.categories.filter { link -> valid(link.url) })
                             if (fresh.links.isNotEmpty() || fresh.categories.isNotEmpty()) {
                                 navigation.value = navigation.value?.merge(fresh) ?: fresh
-                                navPrefs.edit().putString("sections_v2", navigation.value?.toJson()).apply()
+                                navPrefs.edit().putString("sections_v3", navigation.value?.toJson()).apply()
                             }
                         }
                     }
@@ -651,7 +651,13 @@ class CatalogActivity : ComponentActivity() {
                                                             openFilter(link)
                                                         else if (!isTags) openCategory(link)
                                                     },
-                                                    onFilters = { showFilters = true })
+                                                    onFilters = { showFilters = true },
+                                                    onPrimary = { link ->
+                                                        if (!loading.value) {
+                                                            openCategory(link)
+                                                            if (Uri.parse(link).path?.trimEnd('/') == "/tags") showDirectory = true
+                                                        }
+                                                    })
                                                 Button(onClick = { showDirectory = false },
                                                     enabled = !loading.value && siteFilters.value?.url == currentUrl.value,
                                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
@@ -669,7 +675,7 @@ class CatalogActivity : ComponentActivity() {
                                                 showDirectory = false
                                                 openSite(SITE)
                                             }, label = { Text("最新") })
-                                            navigation.value?.categories.orEmpty().filter { it.path.isEmpty() }.distinctBy { it.url }.forEach { category ->
+                                            navigation.value?.categories.orEmpty().distinctBy { it.url }.forEach { category ->
                                                 AssistChip(onClick = { openCategory(category.url) },
                                                     label = { Text(category.title) })
                                             }
@@ -835,7 +841,7 @@ class CatalogActivity : ComponentActivity() {
                                             modifier = Modifier.clickable {
                                                 navigation.value = null
                                                 filterCache.clear()
-                                                navPrefs.edit().remove("sections_v1").remove("sections_v2").apply()
+                                                navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").apply()
                                                 browser.reload()
                                             })
                                     }

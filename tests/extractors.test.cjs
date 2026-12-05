@@ -388,7 +388,8 @@ const nestedGroup = {...largeGroup, parentElement:midLevel, querySelector:()=>({
 const nestedResult = run('extract_filters.js', {
   querySelectorAll:selector=>selector==='dt.tag-category'?[nestedGroup]:[]
 }, 'https://javdb.com/tags');
-assert.deepEqual(nestedResult.groups[0].path,['Parent','Child','Grandchild']);
+assert.deepEqual(nestedResult.groups[0].path,['Grandchild']);
+assert.equal(nestedResult.groups[0].id,'tag:Grandchild');
 assert.equal(nestedResult.groups[0].links.length,125);
 const selectGroup = {tagName:'OPTGROUP',label:'Subgroup'};
 const groupedSelect = {...formSelect, parentElement:topLevel,
@@ -396,8 +397,9 @@ const groupedSelect = {...formSelect, parentElement:topLevel,
 const groupedResult = run('extract_filters.js',{
  querySelectorAll:selector=>selector==='form'?[{...form,querySelectorAll:()=>[groupedSelect]}]:[]
 },'https://javdb.com/tags');
-assert.deepEqual(groupedResult.groups[0].path,['Parent','排序','Subgroup']);
-console.log('PASS: nested group and optgroup preserve category hierarchy');
+assert.deepEqual(groupedResult.groups[0].path,['排序','Subgroup']);
+assert.equal(groupedResult.groups[0].role,'SORT');
+console.log('PASS: DOM wrappers do not become business categories; explicit optgroup stays grouped');
 
 const nestedMenuAnchor = {...menuAnchors[3], parentElement:midLevel};
 const nestedMenu = run('extract_navigation.js',{

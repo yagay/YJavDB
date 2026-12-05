@@ -17,16 +17,8 @@
     const heading = children.find(child => child.matches?.('h1,h2,h3,h4,h5,h6,legend,summary,.title,.label,.heading,.group-title,.category-title,strong'));
     return clean(heading?.textContent).replace(/[:：]$/, '');
   };
-  const ancestorPath = (el, ownTitle) => {
-    const path = [];
-    for (let parent = el?.parentElement; parent; parent = parent.parentElement) {
-      if (!parent.matches?.(groupSelector)) continue;
-      const title = directHeading(parent);
-      if (title && title !== ownTitle && path[0] !== title) path.unshift(title);
-    }
-    if (ownTitle) path.push(ownTitle);
-    return path;
-  };
+  // Layout containers are not business categories.
+  const ancestorPath = (el, ownTitle) => [ownTitle || '筛选'];
   const groups = [], formGroups = [], signatures = new Set();
   let inForm = false;
   const currentPath = new URL(location.href).pathname;
@@ -58,10 +50,10 @@
       links.push({title:name, url, selected:!!item.selected, kind, id:JSON.stringify([path,field,item.value ?? name])});
     });
     if (!links.length) return;
-    const signature = JSON.stringify([path, links.map(item => item.url).sort()]);
+    const signature = JSON.stringify([field || clean(title), kind, path, links.map(item => item.url).sort()]);
     if (signatures.has(signature)) return;
     signatures.add(signature);
-    const group = {title:clean(title) || '筛选', path, kind, links};
+    const group = {title:clean(title) || '筛选', id:JSON.stringify([kind,field || clean(title),path]), path, kind, role:kind === 'SORT' ? 'SORT' : 'FILTER', links};
     groups.push(group);
     if (inForm) formGroups.push(group);
   };
@@ -85,7 +77,9 @@
     // An ancestor must not duplicate links that belong to a nested group.
     const local = anchors(el).filter(item => !item.owner || item.owner === el ||
       !el.contains?.(item.owner));
-    add(title, local, ancestorPath(el, title || '筛选'));
+    const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(title);
+    const rank = el.matches?.('.ranking-tabs') && /^\/rankings(?:\/|$)/.test(currentPath);
+    add(title, local, [title || '筛选'], sort ? 'SORT' : rank ? 'SINGLE' : 'LINK');
   });
   // Desktop JavDB filters may be GET forms with <select>/<option> or radio inputs.
   // Derive URLs from the form's actual action and field names; never guess an API.
@@ -218,14 +212,21 @@
             allowed(node.getAttribute('data-url')) || onclickUrl(node);
         if (target) addOption(label, target, selected);
       });
-      if (options.length) tagGroups.push({title, path:ancestorPath(group, title), links:options});
+      if (options.length) tagGroups.push({title, id:'tag:'+String(group.getAttribute('data-cid') || title),
+        path:[title], role:'FILTER', kind:'MULTIPLE', links:options});
     });
     // On /tags, never fall back to generic site navigation: generic links may
     // point to /actors despite being presented alongside Censored filters.
     const unique = new Map();
-    tagGroups.concat(formGroups).forEach(group => {
-      const key = JSON.stringify([group.path || [group.title], group.links.map(link => link.url).sort()]);
+    tagGroups.concat(formGroups, groups.filter(group => group.role === 'SORT')).forEach(group => {
+      const key = group.id || JSON.stringify([group.title, group.kind]);
       if (!unique.has(key)) unique.set(key, group);
+      else {
+        const existing = unique.get(key);
+        const merged = new Map(existing.links.map(link => [link.id || link.title, link]));
+        group.links.forEach(link => merged.set(link.id || link.title, link));
+        existing.links = Array.from(merged.values());
+      }
     });
     return JSON.stringify({url:location.href, groups:Array.from(unique.values())});
   }
