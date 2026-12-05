@@ -1,4 +1,4 @@
-package com.yagay.javcatalog
+package com.yagay.yjavdb
 
 import org.junit.Assert.*
 import org.junit.Test

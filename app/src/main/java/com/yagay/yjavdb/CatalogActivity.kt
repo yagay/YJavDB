@@ -1,5 +1,5 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-package com.yagay.javcatalog
+package com.yagay.yjavdb
 
 import android.annotation.SuppressLint
 import android.content.ClipData

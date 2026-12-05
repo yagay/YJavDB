@@ -1,4 +1,4 @@
-package com.yagay.javcatalog
+package com.yagay.yjavdb
 
 import java.util.Locale
 

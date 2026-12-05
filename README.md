@@ -1,4 +1,4 @@
-# JavCatalog — Android JavDB browser and magnet organizer
+# YJavDB — Android JavDB browser and magnet organizer
 
 An independent Android WebView-based catalog browser. It is **not** affiliated with JavDB. For adults and lawful use only.
 
@@ -43,7 +43,7 @@ An independent Android WebView-based catalog browser. It is **not** affiliated w
 
 Open folder in Android Studio; use Android SDK 35 and JDK 17, Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21.
 Build > Build APK(s) or `gradle :app:assembleDebug` if Gradle 8.9 is installed.
-The debug package is `com.yagay.javcatalog.debug`. No APK is bundled because Android SDK/Gradle are not installed in the authoring environment.
+The debug package is `com.yagay.yjavdb`. No APK is bundled because Android SDK/Gradle are not installed in the authoring environment.
 
 ## Limitations and next improvements
 
