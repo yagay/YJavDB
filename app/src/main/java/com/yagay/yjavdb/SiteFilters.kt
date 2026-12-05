@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 enum class ControlKind { LINK, SINGLE, MULTIPLE, SORT }
 data class FilterLink(val title: String, val url: String, val selected: Boolean,
-    val kind: ControlKind = ControlKind.LINK, val id: String = title)
+    val kind: ControlKind = ControlKind.LINK, val id: String = title, val disabled: Boolean = false)
 enum class GroupRole { FILTER, SORT }
 data class FilterGroup(val title: String, val links: List<FilterLink>, val path: List<String> = listOf(title),
     val id: String = title, val role: GroupRole = GroupRole.FILTER)
@@ -25,7 +25,7 @@ data class SiteFilters(val url: String, val groups: List<FilterGroup>) {
                             if (title.isNotBlank() && url.isNotBlank()) {
                                 add(FilterLink(title, url, item.optBoolean("selected"),
                                     runCatching { ControlKind.valueOf(item.optString("kind", group.optString("kind", "LINK")).uppercase()) }.getOrDefault(ControlKind.LINK),
-                                    item.optString("id", title)))
+                                    item.optString("id", title), item.optBoolean("disabled")))
                             }
                         }
                     }.distinctBy { it.title to it.url }

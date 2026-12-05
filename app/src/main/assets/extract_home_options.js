@@ -5,6 +5,16 @@
   const tabs = [], filters = [], sorting = [];
   const seen = new Set();
   const groups = new Map();
+  const pathFor = container => {
+    const path = [];
+    for (let el = container; el; el = el.parentElement) {
+      if (!el.matches?.('.filter,.filters,.filter-panel,.filter-buttons,.movie-list-filter,.filter-group,.filter-section,.tag-group,.category-group,fieldset,details,[data-filter-group]')) continue;
+      const heading = Array.from(el.children || []).find(c => c.matches?.('h2,h3,h4,h5,legend,summary,.title,.label,.group-title,.category-title'));
+      const title = clean(el.getAttribute('aria-label') || el.getAttribute('data-title') || heading?.textContent);
+      if (title && title !== path[0]) path.unshift(title);
+    }
+    return path;
+  };
   const listingRoute = /^\/(?:censored|uncensored|western|fc2|anime)?\/?$/i;
   let unrecognized = 0;
   // List-page controls only. Never infer destinations for JS-only buttons.
@@ -42,7 +52,7 @@
     seen.add(key);
     const disabled = node.matches(":disabled,[aria-disabled=true],.is-disabled") ||
       !!node.closest("[aria-disabled=true],li.is-disabled");
-    group.push({title,url:url.href,selected,disabled,group:groupId});
+    group.push({title,url:url.href,selected,disabled,group:groupId,path:pathFor(container)});
   });
   return JSON.stringify({url:here.href,tabs,filters,sorting,unrecognized});
 })();

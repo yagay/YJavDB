@@ -17,8 +17,18 @@
     const heading = children.find(child => child.matches?.('h1,h2,h3,h4,h5,h6,legend,summary,.title,.label,.heading,.group-title,.category-title,strong'));
     return clean(heading?.textContent).replace(/[:：]$/, '');
   };
-  // Layout containers are not business categories.
-  const ancestorPath = (el, ownTitle) => [ownTitle || '筛选'];
+  // Keep named structural ancestors; unnamed layout wrappers never create levels.
+  const ancestorPath = (el, ownTitle) => {
+    const path = [];
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (!parent.matches?.(groupSelector)) continue;
+      const title = directHeading(parent);
+      if (title && title !== ownTitle && path[0] !== title) path.unshift(title);
+    }
+    const title = clean(ownTitle) || '筛选';
+    if (path[path.length - 1] !== title) path.push(title);
+    return path;
+  };
   const groups = [], formGroups = [], signatures = new Set();
   let inForm = false;
   const currentPath = new URL(location.href).pathname;
@@ -71,15 +81,13 @@
   ].join(',');
   document.querySelectorAll(containers).forEach(el => {
     if (el.closest('.movie-list .item, .movie-box, .video-item, header, nav, .navbar, footer')) return;
-    const header = el.querySelector('h2, h3, h4, .title, .label, strong')?.textContent ||
-      el.getAttribute('aria-label') || el.className?.toString().split(' ')[0];
-    const title = directHeading(el) || clean(header);
+    const title = directHeading(el) || (el.matches?.('.sort-options,.sort,.sort-list') ? '排序' : '筛选');
     // An ancestor must not duplicate links that belong to a nested group.
     const local = anchors(el).filter(item => !item.owner || item.owner === el ||
       !el.contains?.(item.owner));
     const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(title);
     const rank = el.matches?.('.ranking-tabs') && /^\/rankings(?:\/|$)/.test(currentPath);
-    add(title, local, [title || '筛选'], sort ? 'SORT' : rank ? 'SINGLE' : 'LINK');
+    add(title, local, ancestorPath(el, title), sort ? 'SORT' : rank ? 'SINGLE' : 'LINK');
   });
   // Desktop JavDB filters may be GET forms with <select>/<option> or radio inputs.
   // Derive URLs from the form's actual action and field names; never guess an API.
@@ -213,12 +221,16 @@
         if (target) addOption(label, target, selected);
       });
       if (options.length) tagGroups.push({title, id:'tag:'+String(group.getAttribute('data-cid') || title),
-        path:[title], role:'FILTER', kind:'MULTIPLE', links:options});
+        path:ancestorPath(group, title), role:'FILTER', kind:'MULTIPLE', links:options});
     });
     // On /tags, never fall back to generic site navigation: generic links may
     // point to /actors despite being presented alongside Censored filters.
     const unique = new Map();
-    tagGroups.concat(formGroups, groups.filter(group => group.role === 'SORT')).forEach(group => {
+    const covered = new Set(tagGroups.concat(formGroups).flatMap(group => group.links.map(link => link.url)));
+    const supplemental = groups.filter(group => group.role !== 'SORT' && !formGroups.includes(group))
+      .map(group => ({...group, links:group.links.filter(link => !covered.has(link.url))}))
+      .filter(group => group.links.length);
+    tagGroups.concat(formGroups, supplemental, groups.filter(group => group.role === 'SORT')).forEach(group => {
       const key = group.id || JSON.stringify([group.title, group.kind]);
       if (!unique.has(key)) unique.set(key, group);
       else {

@@ -21,10 +21,17 @@ internal fun HomeListControls(
     mobilePage: Boolean, onMobilePage: (Boolean) -> Unit, onWebOptions: () -> Unit
 ) {
     val tabs = options?.tabs.orEmpty()
-    val filters = options?.filters.orEmpty().ifEmpty {
-        fallback?.groups.orEmpty().filter { it.role == GroupRole.FILTER }
-            .flatMapIndexed { index, group -> group.links.map { HomeOption(it.title,it.url,it.selected,index) } }
-    }
+    val parsedFilters = fallback?.groups.orEmpty().filter { it.role == GroupRole.FILTER }
+    val coveredUrls = parsedFilters.flatMap { it.links }.map { it.url }.toSet()
+    val supplemental = options?.filters.orEmpty().filterNot { it.url in coveredUrls }
+        .groupBy { it.group }.map { (id, values) ->
+            val path = values.first().path.ifEmpty { listOf("筛选 ${id + 1}") }
+            FilterGroup(path.last(), values.map { FilterLink(it.title, it.url, it.selected, disabled = it.disabled) },
+                path, "home:$id")
+        }
+    val filters = parsedFilters + supplemental
+    val expansion = rememberSectionExpansion()
+    val route = (options?.url ?: fallback?.url.orEmpty()).substringBefore('?').trimEnd('/')
     val sorting = options?.sorting.orEmpty().ifEmpty {
         fallback?.groups.orEmpty().filter { it.role == GroupRole.SORT }
             .flatMapIndexed { index, group -> group.links.map { HomeOption(it.title,it.url,it.selected,index) } }
@@ -47,9 +54,8 @@ internal fun HomeListControls(
             TextButton(onClick = onAllOptions) { Text("全部选项") }
         }
         if (expanded) {
-            filters.groupBy { it.group }.values.forEach { group ->
-                HomeOptionRow(group, loading, onOpen)
-            }
+            if (filters.isNotEmpty()) CategoryFilterGroups(filters, "home|$route", expansion, onOpen,
+                showSearch = false, enabled = !loading)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 FilterChip(selected = largeCover, onClick = { onCover(true) }, label = { Text("大封面") })

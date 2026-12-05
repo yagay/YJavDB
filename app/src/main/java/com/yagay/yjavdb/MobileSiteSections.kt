@@ -52,6 +52,14 @@ internal class SectionExpansion(initial: Map<String, Boolean> = emptyMap()) {
         states = states + (key to open)
     }
 
+    fun <T> toggle(scope: String, node: CategoryNode<T>, siblings: List<CategoryNode<T>>, open: Boolean) {
+        val key = "$scope|${node.id}"
+        if (!open) {
+            // Accordion within the same level; unrelated branches retain their state.
+            states = states + siblings.associate { "$scope|${it.id}" to false } + (key to true)
+        } else setOpen(key, false)
+    }
+
     companion object {
         val Saver = listSaver<SectionExpansion, String>(
             save = { state -> state.states.flatMap { (key, open) -> listOf(key, open.toString()) } },
@@ -83,13 +91,18 @@ internal fun MobilePortal(
         if (isTagsPage) {
             val mainEntries = navigation?.categories.orEmpty().filter {
                 runCatching { java.net.URI(it.url).path.trimEnd('/') == "/tags" }.getOrDefault(false)
-            }.distinctBy { it.url }
+            }.distinctBy { Triple(it.path, it.title, it.url) }
             if (mainEntries.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    mainEntries.forEach { entry ->
-                        FilterChip(selected = entry.url == currentUrl,
-                            onClick = { onPrimary(entry.url) }, label = { Text(entry.title) })
+                val roots = remember(mainEntries) { categoryTree(mainEntries) { it.path + it.title } }
+                val scope = "portal|$url"
+                val rows = visibleCategoryRows(roots, { it.entries.distinctBy { link -> link.url }.size > 1 },
+                    { expansion.isOpen("$scope|${it.id}") })
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    rows.forEach { row ->
+                        key(row.node.id) {
+                            NavigationCategoryRow(row, roots, expansion, scope, onPrimary, currentUrl)
+                        }
                     }
                 }
             }
@@ -177,137 +190,169 @@ internal fun NativeSiteMenu(
                 fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             val menu = navigation?.menu.orEmpty()
-            val roots = menu.filter { it.path.isEmpty() }
-            val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
-                link in menu || mobileSiteEntries.any { it.url.trimEnd('/') == link.url.trimEnd('/') }
-            }.distinctBy { it.url }
+            val dynamic = navigation?.links.orEmpty().filter(::isSiteSectionLink)
+                .filterNot { link -> menu.any { it.url == link.url } }
+            val categories = navigation?.categories.orEmpty()
+            val entries = (menu + categories + dynamic).distinctBy { Triple(it.path, it.title, it.url) }
+            val fallback = mobileSiteEntries.filter { entry ->
+                entries.none { it.path.isEmpty() && it.url.trimEnd('/') == entry.url.trimEnd('/') }
+            }.map { SiteLink(it.title, it.url) }
+            val roots = remember(entries, fallback) {
+                categoryTree(entries + fallback) { it.path + it.title }
+            }
+            val scope = "navigation"
+            val rows = visibleCategoryRows(roots, { it.entries.distinctBy { link -> link.url }.size > 1 },
+                { expansion.isOpen("$scope|${it.id}") })
             LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val fallback = mobileSiteEntries.filter { entry ->
-                    roots.none { menuSection(it.url) == menuSection(entry.url) }
-                }
-                items(fallback) { entry ->
-                    ListItem(headlineContent = { Text(entry.title) },
-                        supportingContent = { Text(entry.hint) },
-                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                        modifier = Modifier.clickable { onOpen(entry.url) })
-                }
-                items(roots, key = { it.title + "|" + it.url }) { root ->
-                    val children = menu.filter {
-                        it.path.firstOrNull() == root.title && menuSection(it.url) == menuSection(root.url)
-                    }
-                    val stateKey = root.title + "|" + menuSection(root.url)
-                    val open = expansion.isOpen(stateKey)
-                    ListItem(
-                        headlineContent = {
-                            Text(root.title, Modifier.fillMaxWidth().clickable { onOpen(root.url) }
-                                .padding(vertical = 12.dp))
-                        },
-                        trailingContent = {
-                            if (children.isNotEmpty()) {
-                                IconButton(onClick = { expansion.setOpen(stateKey, !open) }) {
-                                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        (if (open) "收起" else "展开") + root.title)
-                                }
-                            } else {
-                                IconButton(onClick = { onOpen(root.url) }) {
-                                    Icon(Icons.Default.ChevronRight, "进入" + root.title)
-                                }
-                            }
-                        }
-                    )
-                    if (open) children.forEach { link ->
-                        ListItem(
-                            headlineContent = { Text((link.path.drop(1) + link.title).joinToString(" / ")) },
-                            modifier = Modifier.fillMaxWidth().clickable { onOpen(link.url) }.padding(start = 20.dp)
-                        )
-                    }
-                }
-                if (dynamic.isNotEmpty()) {
-                    item { Text("其他网站栏目", style = MaterialTheme.typography.titleMedium) }
-                    items(dynamic, key = { it.url }) { link ->
-                        ListItem(headlineContent = { Text(link.title) },
-                            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                            modifier = Modifier.clickable { onOpen(link.url) })
-                    }
+                items(rows, key = { it.node.id }) { row ->
+                    NavigationCategoryRow(row, roots, expansion, scope, onOpen)
                 }
             }
         }
     }
 }
 
-private fun menuSection(url: String): String =
-    java.net.URI(url).path.orEmpty().trim('/').substringBefore('/')
+@Composable
+private fun NavigationCategoryRow(
+    row: CategoryRow<SiteLink>, roots: List<CategoryNode<SiteLink>>,
+    expansion: SectionExpansion, scope: String, onOpen: (String) -> Unit,
+    currentUrl: String? = null
+) {
+    val node = row.node
+    val links = node.entries.distinctBy { it.url }
+    val selected = links.any { it.url == currentUrl }
+    CategoryTreeHeader(row, node.title + if (selected) " · 当前" else "",
+        onToggle = { expansion.toggle(scope, node, roots.siblingsOf(node), row.open) },
+        onEnter = links.firstOrNull()?.let { link -> { onOpen(link.url) } })
+    if (row.open && links.size > 1) {
+        links.drop(1).forEach { link ->
+            val destination = runCatching { java.net.URI(link.url).let { it.path + (it.rawQuery?.let { q -> "?$q" } ?: "") } }
+                .getOrDefault(link.url)
+            TextButton(onClick = { onOpen(link.url) },
+                modifier = Modifier.padding(start = categoryIndent(row.depth + 1))) {
+                Text(link.title + " · " + destination, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+private fun <T> List<CategoryNode<T>>.siblingsOf(node: CategoryNode<T>): List<CategoryNode<T>> {
+    if (node.path.size == 1) return this
+    var level = this
+    for (label in node.path.dropLast(1)) {
+        level = level.firstOrNull { it.title == label }?.children ?: return emptyList()
+    }
+    return level
+}
+
+private fun categoryIndent(depth: Int) = (depth.coerceAtMost(7) * 14).dp
 
 @Composable
-private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun <T> CategoryTreeHeader(
+    row: CategoryRow<T>, title: String, onToggle: () -> Unit,
+    onEnter: (() -> Unit)? = null, enabled: Boolean = true
+) {
+    val action = if (row.expandable) onToggle else onEnter ?: onToggle
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(start = categoryIndent(row.depth)),
+        shape = RoundedCornerShape(10.dp),
+        color = if (row.depth == 0) MaterialTheme.colorScheme.surfaceVariant
+            else MaterialTheme.colorScheme.surface
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(enabled = enabled, onClick = action)
+                .padding(horizontal = 12.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (row.expandable) {
+                    Icon(if (row.open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        if (row.open) "收起" else "展开", modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(title, style = if (row.depth == 0) MaterialTheme.typography.titleSmall
+                    else MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (row.depth == 0) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.weight(1f))
+            }
+            if (onEnter != null) IconButton(onClick = onEnter, enabled = enabled) {
+                Icon(Icons.Default.ChevronRight, "进入" + row.node.title)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifier: Modifier = Modifier,
+    enabled: Boolean = true) {
     when (option.kind) {
         ControlKind.SINGLE, ControlKind.SORT -> Row(
-            modifier.clickable { onOpen(option.url) }.padding(vertical = 8.dp),
+            modifier.clickable(enabled = enabled && !option.disabled) { onOpen(option.url) }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RadioButton(selected = option.selected, onClick = null)
+            RadioButton(selected = option.selected, onClick = null, enabled = enabled && !option.disabled)
             Spacer(Modifier.width(8.dp))
             Text(option.title)
         }
         ControlKind.MULTIPLE, ControlKind.LINK ->
-            FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
+            FilterChip(selected = option.selected, onClick = { onOpen(option.url) }, enabled = enabled && !option.disabled,
                 modifier = modifier, label = { Text(option.title) })
     }
 }
 
 @Composable
 internal fun CategoryFilterGroups(
-    groups: List<FilterGroup>, route: String, expansion: SectionExpansion, onOpen: (String) -> Unit
+    groups: List<FilterGroup>, route: String, expansion: SectionExpansion, onOpen: (String) -> Unit,
+    showSearch: Boolean = true, enabled: Boolean = true
 ) {
     var query by rememberSaveable(route) { mutableStateOf("") }
     val filters = groups.filter { it.role == GroupRole.FILTER }
     val sorting = groups.filter { it.role == GroupRole.SORT }
     val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    val visible = filters.mapNotNull { group ->
-        val matches = group.links.filter { link ->
-            terms.all { (group.title + " " + link.title).contains(it, ignoreCase = true) }
+    val searching = terms.isNotEmpty()
+    val visible = remember(filters, terms) {
+        filters.mapNotNull { group ->
+            val matches = group.links.filter { link ->
+                terms.all { (group.categoryPath().joinToString(" ") + " " + link.title).contains(it, ignoreCase = true) }
+            }
+            if (matches.isEmpty()) null else group.copy(links = matches)
         }
-        if (matches.isEmpty()) null else group to matches
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+    val roots = remember(visible) { categoryTree(visible) { it.categoryPath() } }
+    val scope = "filter|$route"
+    val rows = visibleCategoryRows(roots, { it.entries.isNotEmpty() }, {
+        searching || expansion.isOpen("$scope|${it.id}")
+    })
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (showSearch) 14.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (filters.isNotEmpty()) OutlinedTextField(query, { query = it },
+        if (showSearch && filters.isNotEmpty()) OutlinedTextField(query, { query = it },
             label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (visible.isEmpty() && sorting.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
-        visible.forEach { (group, matches) ->
-            key(group.id) {
-                val stateKey = route + "|" + group.id
-                val searching = terms.isNotEmpty()
-                val selected = group.links.count { it.selected }
-                val open = searching || expansion.isOpen(stateKey, default = selected > 0)
-                TextButton(onClick = { expansion.setOpen(stateKey, !open) },
-                    enabled = !searching, modifier = Modifier.fillMaxWidth()) {
-                    Text(group.title + " (" + group.links.size + ")" +
-                        if (selected > 0) " · 已选 $selected" else "", modifier = Modifier.weight(1f))
-                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        if (open) "收起" else "展开")
-                }
-                if (open) {
-                    matches.chunked(2).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { option ->
-                                BusinessOption(option, { url ->
-                                    expansion.setOpen(stateKey, true)
-                                    onOpen(url)
-                                }, Modifier.weight(1f))
+        rows.forEach { row ->
+            key(row.node.id) {
+                val node = row.node
+                val links = node.entries.flatMap { it.links }.distinctBy { it.title to it.url }
+                val selected = links.count { it.selected }
+                val title = node.title + (if (links.isNotEmpty()) " (${links.size})" else "") +
+                    (if (selected > 0) " · 已选 $selected" else "")
+                CategoryTreeHeader(row, title,
+                    onToggle = { if (!searching) expansion.toggle(scope, node, roots.siblingsOf(node), row.open) })
+                if (row.open && links.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(start = categoryIndent(row.depth + 1)),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        links.chunked(2).forEach { options ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                options.forEach { option -> BusinessOption(option, onOpen, Modifier.weight(1f), enabled) }
+                                if (options.size == 1) Spacer(Modifier.weight(1f))
                             }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-                HorizontalDivider()
             }
         }
         if (sorting.isNotEmpty()) {
             Text("排序", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             sorting.forEach { group ->
                 if (sorting.size > 1) Text(group.title, style = MaterialTheme.typography.labelMedium)
-                group.links.forEach { option -> BusinessOption(option, onOpen, Modifier.fillMaxWidth()) }
+                group.links.forEach { option -> BusinessOption(option, onOpen, Modifier.fillMaxWidth(), enabled) }
             }
         }
     }
