@@ -87,6 +87,7 @@ class CatalogActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.decorView.isForceDarkAllowed = false
         receiveLink(intent)
         val store = Store(this)
         val cardsJs = assets.open("extract_cards.js").bufferedReader().use { it.readText() }
@@ -233,7 +234,7 @@ class CatalogActivity : ComponentActivity() {
                 }
             }
         }
-        browser = WebView(this).apply {
+        browser = createLightWebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false

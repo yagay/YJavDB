@@ -29,8 +29,7 @@ internal fun OfficialLoginPanel(
     var progress by remember { mutableIntStateOf(0) }
     val allow by rememberUpdatedState(isAllowed)
     val login = remember(context, loginUrl) {
-        WebView(context).apply {
-            setBackgroundColor(Color.WHITE)
+        createLightWebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -60,6 +59,10 @@ internal fun OfficialLoginPanel(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading = false
                     Log.d("YJavDB", "Login main frame finished")
+                    // Report rendering metadata only; never collect form values or cookies.
+                    view?.evaluateJavascript(
+                        """JSON.stringify({dark:matchMedia('(prefers-color-scheme: dark)').matches,bodyBackground:document.body?getComputedStyle(document.body).backgroundColor:null,bodyColor:document.body?getComputedStyle(document.body).color:null,htmlFilter:getComputedStyle(document.documentElement).filter,bodyOpacity:document.body?getComputedStyle(document.body).opacity:null})"""
+                    ) { result -> Log.d("YJavDB", "Login rendering: " + result) }
                 }
                 override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
                     if (request?.isForMainFrame == true) {
