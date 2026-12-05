@@ -9,3 +9,8 @@ internal sealed interface ResourceReadResult {
     data object Login : ResourceReadResult
     data object Retry : ResourceReadResult
 }
+
+/** Independent reader contract; scheduling and cache policy stay outside transport. */
+internal interface ResourceDataSource {
+    suspend fun read(url: String, agent: String): ResourceReadResult
+}

@@ -8,17 +8,19 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 3) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
         upgradeTo2(db)
         upgradeTo3(db)
+        upgradeTo4(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
         if (oldVersion < 3) upgradeTo3(db)
+        if (oldVersion < 4) upgradeTo4(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -27,6 +29,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 3)
     }
     private fun upgradeTo3(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS resource_observation(work_key TEXT PRIMARY KEY, checked INTEGER NOT NULL, positive INTEGER NOT NULL)")
+    }
+    private fun upgradeTo4(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS resource_observation_checked ON resource_observation(checked DESC, work_key)")
+    }
+    internal fun pruneObservations(now: Long) {
+        val cutoff = now - 168L * 3_600_000L
+        writableDatabase.delete("resource_observation", "checked<=? OR checked>?", arrayOf(cutoff.toString(),now.toString()))
     }
     internal fun loadObservations(): Map<String, ResourceObservation> = readableDatabase.rawQuery(
         "SELECT work_key,checked,positive FROM resource_observation",null).use { cursor ->

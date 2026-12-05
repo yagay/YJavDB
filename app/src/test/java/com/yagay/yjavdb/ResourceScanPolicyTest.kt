@@ -49,4 +49,32 @@ class ResourceScanPolicyTest {
             assertEquals(listOf("a completed","b"),observed)
         }
     }
+    @Test fun latestViewportWinsWithoutOldOwnerClearingIt() {
+        val queue = ResourceViewportQueue()
+        val first = Any()
+        val second = Any()
+        val a = "https://javdb.com/v/a"
+        val b = "https://javdb.com/v/b"
+        queue.submit(first,"agent",listOf(a,a))
+        val request = queue.state.value!!
+        assertEquals(listOf(a),request.urls)
+        queue.submit(second,"agent",listOf(b))
+        queue.detach(first)
+        assertFalse(queue.contains(request,a))
+        assertEquals(listOf(b),queue.state.value?.urls)
+    }
+    @Test fun manualViewportCanOnlyShrinkUntilAnotherExplicitRequest() {
+        val queue = ResourceViewportQueue()
+        val owner = Any()
+        val a = "https://javdb.com/v/a"
+        val b = "https://javdb.com/v/b"
+        queue.submit(owner,"agent",listOf(a),manual=true)
+        val revision = queue.state.value!!.revision
+        queue.restrict(owner,listOf(a,b))
+        assertEquals(listOf(a),queue.state.value?.urls)
+        queue.restrict(owner,listOf(b))
+        assertTrue(queue.state.value!!.urls.isEmpty())
+        queue.submit(owner,"agent",listOf(b),manual=true)
+        assertTrue(queue.state.value!!.revision > revision)
+    }
 }

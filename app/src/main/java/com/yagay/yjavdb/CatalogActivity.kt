@@ -78,7 +78,7 @@ class CatalogActivity : ComponentActivity() {
         val model = ViewModelProvider(this)[CatalogPageModel::class.java]
         model.initialize(this, listPrefs.getBoolean("mobile_page", false))
         val repository = CatalogDataRepository(this, lifecycleScope, diagnostics)
-        val preview = ResourcePreviewController(this, lifecycle, session, repository, diagnostics)
+        val preview = ResourcePreviewController(this, lifecycle, lifecycleScope, session, repository, diagnostics)
         repository.refresh()
         val link = Y115LinkController(this, lifecycleScope, diagnostics)
         linkController = link
@@ -108,6 +108,7 @@ class CatalogActivity : ComponentActivity() {
             if (!loginMode.value) {
                 diagnostics.event("login_open")
                 loginReturnUrl.value = browser.url?.takeIf { valid(it) && !it.contains("/login") } ?: SITE
+                preview.suspendForLogin()
                 web.pauseParsing()
                 loginMode.value = true
             }
@@ -228,6 +229,7 @@ class CatalogActivity : ComponentActivity() {
                     incomingLink?.let { (_, url) ->
                         if (loginMode.value) {
                             session.scheduleFlush(6)
+                            preview.accountChanged()
                             loginMode.value = false
                         }
                         nativePage(url)

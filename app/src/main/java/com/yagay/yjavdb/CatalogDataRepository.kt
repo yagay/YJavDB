@@ -28,6 +28,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     private suspend fun initialize() {
         if (!initialized) {
             migrateWorkEvidence(app, store)
+            store.pruneObservations(System.currentTimeMillis())
             mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations())
             initialized = true
             diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
@@ -111,8 +112,8 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
     }
-    fun scanFresh(url: String, hours: Int): Boolean =
-        mutable.value.observations[workKey(url)]?.fresh(System.currentTimeMillis(),hours) == true
+    fun scanFresh(url: String, hours: Int, negativeHours: Int): Boolean =
+        mutable.value.observations[workKey(url)]?.fresh(System.currentTimeMillis(),hours,negativeHours) == true
     fun clearScanObservations() = work("clear_observations") {
         store.clearObservations()
         mutable.value = mutable.value.copy(observations = emptyMap())

@@ -20,11 +20,12 @@ class ResourceHtmlReaderTest {
         assertTrue(ResourceHtmlParser.parse("<title>Just a moment</title>",url) is ResourceReadResult.Restricted)
         assertEquals(ResourceReadResult.Retry,ResourceHtmlParser.parse("<div>unknown</div>",url))
     }
-    @Test fun nonMatchingObservationExpiresSoonerThanPositive() {
+    @Test fun nonMatchingObservationUsesIndependentExpiry() {
         val now = 100_000_000L
-        val old = now - 11*60_000
-        assertTrue(ResourceObservation(old,true).fresh(now,24))
-        assertFalse(ResourceObservation(old,false).fresh(now,24))
+        val old = now - 7*3_600_000L
+        assertTrue(ResourceObservation(old,true).fresh(now,24,6))
+        assertFalse(ResourceObservation(old,false).fresh(now,24,6))
+        assertTrue(ResourceObservation(old,false).fresh(now,24,24))
     }
     @Test fun mixedRowsDoNotBorrowAnotherLinksLabel() {
         val html = """<div class="movie-panel-info">Details</div>

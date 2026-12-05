@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(3,store.writableDatabase.version)
+            assertEquals(4,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals("sample",store.magnets().single().label)
@@ -83,9 +83,25 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(3,store.writableDatabase.version)
+            assertEquals(4,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
+        }
+    }
+    @Test fun upgradeFromThreeAndPruneOnlyObservations() {
+        val now = 2_000_000_000L
+        Store(context).use { store ->
+            store.writeEvidence("/v/example",WorkEvidence(setOf(hash),setOf(hash)))
+            store.recordObservation("/v/example",ResourceObservation(now-169L*3_600_000L,true))
+            store.recordObservation("/v/recent",ResourceObservation(now-1000,false))
+            store.writableDatabase.execSQL("DROP INDEX resource_observation_checked")
+            store.writableDatabase.version = 3
+        }
+        Store(context).use { store ->
+            assertEquals(4,store.writableDatabase.version)
+            store.pruneObservations(now)
+            assertEquals(setOf("/v/recent"),store.loadObservations().keys)
+            assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
         }
     }
 }

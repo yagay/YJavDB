@@ -49,8 +49,8 @@ internal object ResourceHtmlParser {
 
 /** One pooled client, no redirects, no automatic retries, no credentials in logs.
  * A response requiring verification is returned to the scheduler as a stop. */
-internal class ResourceHttpReader(private val diagnostics: CatalogDiagnostics) {
-    suspend fun read(url: String, agent: String): ResourceReadResult {
+internal class ResourceHttpReader(private val diagnostics: CatalogDiagnostics) : ResourceDataSource {
+    override suspend fun read(url: String, agent: String): ResourceReadResult {
         if (workKey(url) == null) return ResourceReadResult.Retry
         val request = Request.Builder().url(url).header("User-Agent",agent)
             .header("Accept","text/html,application/xhtml+xml").apply {

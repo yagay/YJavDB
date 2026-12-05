@@ -11,7 +11,7 @@ import kotlin.coroutines.resume
 /** At most one compatibility WebView per active batch; read resource DOM only. */
 @SuppressLint("SetJavaScriptEnabled")
 internal class ResourceWebReader(private val context: Context, private val session: AccountSession,
-    private val diagnostics: CatalogDiagnostics) {
+    private val diagnostics: CatalogDiagnostics) : ResourceDataSource {
     private var browser: WebView? = null
     private val magnets = context.assets.open("extract_magnets.js").bufferedReader().use { it.readText() }.trim().removeSuffix(";")
     private val status = context.assets.open("extract_status.js").bufferedReader().use { it.readText() }.trim().removeSuffix(";")
@@ -22,7 +22,7 @@ internal class ResourceWebReader(private val context: Context, private val sessi
             login:!!document.querySelector('input[type=password]') && !document.querySelector('.movie-panel-info,.video-meta-panel,.video-detail'),
             rows:JSON.parse(($magnets))});
     })()"""
-    suspend fun read(url: String, agent: String): ResourceReadResult {
+    override suspend fun read(url: String, agent: String): ResourceReadResult {
         if (workKey(url) == null) return ResourceReadResult.Retry
         val view = browser ?: createLightWebView(context).also { browser = it; diagnostics.event("preview_webview_create") }
         val started = SystemClock.elapsedRealtime()

@@ -8,13 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
@@ -24,40 +19,45 @@ internal fun VisibleResourceScan(controller: ResourcePreviewController, route: S
     val status by controller.status.collectAsState()
     val progress by controller.progress.collectAsState()
     val currentCards by rememberUpdatedState(cards.map { it.url }.toSet())
-    val requests = remember(route) { Channel<Unit>(Channel.CONFLATED) }
+    val owner = remember(controller,route,grid,agent) { Any() }
+    DisposableEffect(controller,owner) { onDispose { controller.detachViewport(owner) } }
     fun visible(): List<String> = grid.layoutInfo.visibleItemsInfo.mapNotNull { item ->
         (item.key as? String)?.takeIf { it in currentCards }
     }
-    LaunchedEffect(controller, route, grid, agent, active, settings) {
-        if (!active || settings.mode == ResourceScanMode.CACHE) return@LaunchedEffect
-        controller.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (settings.mode == ResourceScanMode.VISIBLE) {
-                snapshotFlow { if (grid.isScrollInProgress) emptyList() else visible() }
-                    .distinctUntilChanged().conflate().collect { urls ->
-                        if (urls.isNotEmpty()) {
+    LaunchedEffect(controller,owner,active,settings) {
+        if (!active || settings.mode == ResourceScanMode.CACHE) {
+            controller.detachViewport(owner)
+            return@LaunchedEffect
+        }
+        try {
+            snapshotFlow { if (grid.isScrollInProgress) emptyList() else visible() }
+                .distinctUntilChanged().collectLatest { urls ->
+                    if (settings.mode == ResourceScanMode.MANUAL) controller.restrictViewport(owner,urls)
+                    else {
+                        // Drop obsolete queued work immediately while scrolling. Only
+                        // the short UI debounce is cancelled, not the independent worker.
+                        if (urls.isEmpty()) controller.submitViewport(owner,agent,emptyList())
+                        else {
+                            controller.submitViewport(owner,agent,emptyList())
                             delay(500)
-                            controller.scan(urls,agent) { url ->
-                                !grid.isScrollInProgress && url in visible()
-                            }
+                            controller.submitViewport(owner,agent,urls)
                         }
                     }
-            } else requests.receiveAsFlow().collect { controller.scan(visible(),agent) { url ->
-                !grid.isScrollInProgress && url in visible()
-            } }
-        }
+                }
+        } finally { controller.detachViewport(owner) }
     }
     if (settings.mode != ResourceScanMode.CACHE) {
         // Keep the grid viewport stable while scan state changes: a height change
         // would change visibleItemsInfo and cancel the running request.
         Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            val message = if (status == ResourceScanStatus.RUNNING) "正在检测 ${progress.first}/${progress.second}" else
+            val message = if (status == ResourceScanStatus.RUNNING) "检测 ${progress.handled}/${progress.total} · 缓存 ${progress.cached}" else
                 status.label.ifBlank { if (settings.mode == ResourceScanMode.VISIBLE) "可见条目自动检测" else "手动检测" }
             Text(message,
                 style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (settings.mode == ResourceScanMode.MANUAL) TextButton(
-                onClick = { requests.trySend(Unit) }, enabled = active && status != ResourceScanStatus.RUNNING) {
+                onClick = { controller.submitViewport(owner,agent,visible(),manual=true) }, enabled = active && !grid.isScrollInProgress && status != ResourceScanStatus.RUNNING) {
                 Text("检测可见条目")
             }
         }
@@ -82,6 +82,18 @@ internal fun ResourceScanSettingsPanel(controller: ResourcePreviewController) {
         ResourceScanSettings.hours.forEach { hours ->
             FilterChip(selected = settings.ttlHours == hours,
                 onClick = { controller.update(settings.copy(ttlHours = hours)) },
+                label = { Text(if (hours < 24) "${hours}h" else "${hours/24}d") })
+        }
+    }
+    Text("已读取但未发现标记的缓存有效期", modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+        style = MaterialTheme.typography.titleSmall)
+    Text("有效读取结果短期复用；空页面和读取失败不会被当成确定结果。",
+        modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ResourceScanSettings.hours.forEach { hours ->
+            FilterChip(selected = settings.negativeTtlHours == hours,
+                onClick = { controller.update(settings.copy(negativeTtlHours = hours)) },
                 label = { Text(if (hours < 24) "${hours}h" else "${hours/24}d") })
         }
     }
