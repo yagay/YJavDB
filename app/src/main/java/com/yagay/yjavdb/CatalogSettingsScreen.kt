@@ -1,0 +1,96 @@
+package com.yagay.yjavdb
+
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources: ResourceState,
+    userAgent: String, onMovie: (MovieCard) -> Unit, onCategory: (String) -> Unit) {
+    val visible = remember(pages, hideOwned, resources) { pages.filterNot { hideOwned && resources.flags(it.url).owned } }
+    if (visible.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(if (pages.isEmpty()) "暂无收藏" else "当前收藏均已隐藏")
+        }
+    } else LazyColumn(contentPadding = PaddingValues(12.dp)) {
+        items(visible, key = { it.url }) { item ->
+            SavedPageRow(item, userAgent) {
+                if (sameMoviePage(item.url,item.url)) onMovie(MovieCard(item.url,item.title,item.code,item.cover))
+                else onCategory(item.url)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
+    loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
+    onLinkRefresh: () -> Unit, onLogin: () -> Unit, onMobilePage: (Boolean) -> Unit,
+    onClearWeb: () -> Unit, onClearCategories: () -> Unit, onOpenMovie: (MovieCard) -> Unit,
+    onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
+    var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+        item {
+            SettingsSection("账号", openSection == "account", { openSection = if (openSection == "account") "" else "account" }) {
+                ListItem(headlineContent = { Text("JavDB 账号") },
+                    supportingContent = { Text("通过官方登录页登录或刷新会话") },
+                    leadingContent = { Icon(Icons.Default.AccountCircle, null) },
+                    modifier = Modifier.clickable(onClick = onLogin))
+            }
+        }
+        item {
+            SettingsSection("Y115 联动", openSection == "link", { openSection = if (openSection == "link") "" else "link" }) {
+                Y115SettingsPanel(linked, onLinkUpdate, onLinkRefresh)
+            }
+        }
+        item {
+            SettingsSection("高级设置", openSection == "advanced", { openSection = if (openSection == "advanced") "" else "advanced" }) {
+                WebModeSetting(mobilePage, onMobilePage, loading)
+                ListItem(headlineContent = { Text("清除网页缓存") }, modifier = Modifier.clickable(onClick = onClearWeb))
+                ListItem(headlineContent = { Text("清除分类缓存") }, modifier = Modifier.clickable(onClick = onClearCategories))
+                ListItem(headlineContent = { Text("版本信息") },
+                    supportingContent = { Text(BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_BRANCH + " · " + BuildConfig.BUILD_REVISION) })
+            }
+        }
+        item {
+            SettingsSection("磁力库 · " + db.magnets.size, openSection == "magnets",
+                { openSection = if (openSection == "magnets") "" else "magnets" }) {}
+        }
+        if (openSection == "magnets") items(db.magnets, key = { it.uri }) { item ->
+            ListItem(headlineContent = { Text(item.label, maxLines = 2) },
+                supportingContent = { Text(item.size) }, modifier = Modifier.clickable { onCopy(item) })
+        }
+        item {
+            SettingsSection("浏览历史 · " + db.history.size, openSection == "history",
+                { openSection = if (openSection == "history") "" else "history" }) {}
+        }
+        if (openSection == "history") items(db.history, key = { it.url }) { item ->
+            SavedPageRow(item,userAgent) {
+                if (sameMoviePage(item.url,item.url)) onOpenMovie(MovieCard(item.url,item.title,item.code,item.cover))
+                else onOpenCategory(item.url)
+            }
+        }
+    }
+}
+@Composable
+private fun SettingsSection(title: String, expanded: Boolean, toggle: () -> Unit, content: @Composable () -> Unit) {
+    Column {
+        ListItem(headlineContent = { Text(title, style = MaterialTheme.typography.titleSmall) },
+            trailingContent = { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                if (expanded) "收起" else "展开") }, modifier = Modifier.clickable(onClick = toggle))
+        if (expanded) content()
+        HorizontalDivider()
+    }
+}

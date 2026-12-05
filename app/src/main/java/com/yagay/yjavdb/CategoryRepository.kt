@@ -16,9 +16,11 @@ internal fun homeOptionLabel(title: String): String = when (title.trim().lowerca
 /** Combine both page extractors without losing the hierarchy or original destinations. */
 internal fun homeFilterGroups(options: HomeOptions?, fallback: SiteFilters?): List<FilterGroup> {
     val parsed = fallback?.groups.orEmpty()
-    val covered = parsed.flatMap { it.links }.map { it.url }.toSet()
     fun supplement(items: List<HomeOption>, role: GroupRole): List<FilterGroup> =
-        items.filterNot { it.url in covered }.groupBy { it.group to it.path }.map { (key, values) ->
+        items.groupBy { it.group to it.path }.mapNotNull { (key, candidates) ->
+            val covered = parsed.filter { it.role == role && (key.second.isEmpty() || it.categoryPath() == key.second) }.flatMap { it.links }.map { it.url }.toSet()
+            val values = candidates.filterNot { it.url in covered }
+            if (values.isEmpty()) return@mapNotNull null
             val path = key.second.ifEmpty { listOf(if (role == GroupRole.SORT) "排序" else "筛选 ${key.first + 1}") }
             FilterGroup(path.last(), values.map {
                 FilterLink(homeOptionLabel(it.title), it.url, it.selected,

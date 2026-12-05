@@ -23,6 +23,7 @@ internal class CatalogWebController(
     private var failed = false
     private var lastVisitGeneration = -1L
     private var startedAt = 0L
+    private var acceptedGeneration = -1L
     private val ctx = context
     val webView: WebView = createLightWebView(context).apply {
         settings.javaScriptEnabled = true
@@ -120,19 +121,22 @@ internal class CatalogWebController(
         val expected = generation
         hydration = scope.launch {
             delay(700)
+            parseJob?.join()
             if (expected != generation || destroyed || failed) return@launch
             val initial = model.state.value.snapshot
-            if (initial?.usable() != true || initial.kind == PageKind.DETAIL ||
+            if (acceptedGeneration != expected || initial?.usable() != true || initial.kind == PageKind.DETAIL ||
                 (initial.listing?.cards.isNullOrEmpty() && initial.directory?.items.isNullOrEmpty())) {
                 parse(true)
                 delay(1500)
+                parseJob?.join()
                 val latest = model.state.value.snapshot
                 if (expected == generation && !failed &&
-                    (latest?.usable() != true || (latest.kind == PageKind.DETAIL && latest.magnetRows.isNullOrEmpty()))) parse(true)
+                    (acceptedGeneration != expected || latest?.usable() != true || (latest.kind == PageKind.DETAIL && latest.magnetRows.isNullOrEmpty()))) parse(true)
             }
         }
     }
     private fun parse(force: Boolean) {
+        if (destroyed || rendererLost) return
         val url = webView.url ?: return
         val state = model.state.value
         if (destroyed || failed || login() || state.loading || url != state.url || !valid(url) || parseJob?.isActive == true) return
@@ -140,6 +144,7 @@ internal class CatalogWebController(
         parseJob = scope.launch {
             val snapshot = withTimeoutOrNull(8_000) { parser.read(webView, url, force) } ?: return@launch
             if (destroyed || failed || login() || expected != generation || webView.url != url) return@launch
+            acceptedGeneration = expected
             model.accept(snapshot)
             diagnostics.event("parsed", "ms" to snapshot.elapsedMs, "failed" to snapshot.failedExtractors,
                 "groups" to (snapshot.filters?.groups?.size ?: 0), "cards" to (snapshot.listing?.cards?.size ?: 0),

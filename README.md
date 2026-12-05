@@ -119,3 +119,7 @@ The current build environment does **not** include Gradle or Android SDK; **no A
 - Display settings support 1–3 columns, persisted route positions, consistent badges and error states.
 - Diagnostic export contains bounded, redacted timing and count events. No cookies or credentials are logged.
 - The existing SQLite and preferences implementations remain for migration compatibility; no Room or DataStore dependency is introduced.
+
+### Follow-up screen separation
+
+CatalogBrowseScreen, CatalogFilterSheet and CatalogSettingsScreen own their UI rendering. Route and filter selection state survive activity recreation. Cached snapshots are discarded on validation and network failure; delayed hydration waits for any active parse. Settings use expandable sections. Regression tests cover cache invalidation and distinct category paths.

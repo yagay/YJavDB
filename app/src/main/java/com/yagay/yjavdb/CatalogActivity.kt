@@ -41,7 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +64,7 @@ import androidx.lifecycle.Lifecycle
 private val light = lightColorScheme(primary = Color(0xFF4A8C2A), background = Color(0xFFFDFDF8))
 private val dark = darkColorScheme(primary = Color(0xFF7CC24A), background = Color(0xFF121410))
 
-private enum class PageTab(val title: String) {
+internal enum class PageTab(val title: String) {
     HOME("首页"), LIST("分类"), RANK("排行"), SEARCH("搜索"), SAVED("收藏"), MINE("我的")
 }
 
@@ -103,7 +103,6 @@ class CatalogActivity : ComponentActivity() {
         val link = Y115LinkController(this, lifecycleScope, diagnostics)
         linkController = link
         val positions = CatalogPositionStore(this)
-        val imageFailures = mutableIntStateOf(0)
         val loginMode = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
         val structureJs = assets.open("diagnose_page_structure.js").bufferedReader().use { it.readText() }
@@ -182,10 +181,9 @@ class CatalogActivity : ComponentActivity() {
                 val hideOwned = linked.settings.hideOwned
                 val resourceState = ResourceState(db.works, if (link115) linked.mirror else Y115Snapshot())
                 CompositionLocalProvider(LocalResourceState provides resourceState) {
-                var tab by remember { mutableStateOf(PageTab.HOME) }
+                var tab by rememberSaveable { mutableStateOf(PageTab.HOME) }
                 val gridStates = remember { PageCache<LazyGridState>() }
                 var coverColumns by remember { mutableIntStateOf(listPrefs.getInt("cover_columns", if (listPrefs.getBoolean("large_cover", false)) 1 else 3).coerceIn(1, 3)) }
-                val largeCover = coverColumns == 1
                 var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
                 var showSiteMenu by remember { mutableStateOf(false) }
                 val siteExpansion = rememberSectionExpansion()
@@ -193,11 +191,11 @@ class CatalogActivity : ComponentActivity() {
                 val tagPageScroll = rememberLazyListState()
                 val filterSheetScroll = rememberLazyListState()
                 var showMoreActions by remember { mutableStateOf(false) }
-                var showDirectory by remember { mutableStateOf(true) }
-                var search by remember { mutableStateOf("") }
+                var showDirectory by rememberSaveable { mutableStateOf(true) }
+                var search by rememberSaveable { mutableStateOf("") }
                 var selected by remember { mutableStateOf<MovieCard?>(null) }
-                var webDetail by remember { mutableStateOf(false) }
-                var webMode by remember { mutableStateOf(false) }
+                var webDetail by rememberSaveable { mutableStateOf(false) }
+                var webMode by rememberSaveable { mutableStateOf(false) }
                 var webAddress by remember { mutableStateOf("") }
                 var showMagnets by remember { mutableStateOf(false) }
                 var showFilters by remember { mutableStateOf(false) }
@@ -291,7 +289,7 @@ class CatalogActivity : ComponentActivity() {
                 LaunchedEffect(page.url) { webAddress = page.url }
                 LaunchedEffect(page.url, page.loading, webMode, webDetail, loginMode.value) {
                     if (!page.loading && !webMode && !webDetail && !loginMode.value &&
-                        (selected != null || tab != PageTab.SAVED && tab != PageTab.MINE) &&
+                        (selected != null || tab != PageTab.SAVED && tab != PageTab.MINE && tab != PageTab.SEARCH) &&
                         valid(page.url)) {
                         showNativeRoute(page.url)
                     }
@@ -493,124 +491,13 @@ class CatalogActivity : ComponentActivity() {
                             )
 
                         } else when (tab) {
-                            PageTab.HOME, PageTab.LIST, PageTab.RANK -> {
-                                Column {
-                                    if (tab == PageTab.LIST && showDirectory) {
-                                        LazyColumn(Modifier.fillMaxSize(), state = tagPageScroll,
-                                            contentPadding = PaddingValues(bottom = 20.dp)) {
-                                            item {
-                                                MobilePortal(page.url, page.navigation, page.snapshot?.filters,
-                                                    rankingMode = false, expansion = filterExpansion, onOpen = { link ->
-                                                        val isTags = Uri.parse(page.url).path?.trimEnd('/') == "/tags"
-                                                        if (isTags && Uri.parse(link).path?.trimEnd('/') == "/tags")
-                                                            openFilter(link)
-                                                        else if (!isTags) openCategory(link)
-                                                    },
-                                                    onFilters = { showFilters = true },
-                                                    onPrimary = { link ->
-                                                        if (!page.loading) {
-                                                            openCategory(link)
-                                                            if (Uri.parse(link).path?.trimEnd('/') == "/tags") showDirectory = true
-                                                        }
-                                                    })
-                                                Button(onClick = { showDirectory = false },
-                                                    enabled = !page.loading && page.snapshot?.url == page.url,
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                                                    Text("查看筛选结果")
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                    if (tab == PageTab.HOME) {
-                                        val options = page.snapshot?.home?.takeIf { it.url == page.url }
-                                        HomeListControls(
-                                            options = options,
-                                            fallback = page.snapshot?.filters?.takeIf { it.url == page.url },
-                                            loading = page.loading,
-                                            columns = coverColumns,
-                                            onOpen = { url -> if (!page.loading && valid(url)) openSite(url) },
-                                            onAllOptions = { showFilters = true }
-                                        )
-                                    }
-                                    if (tab == PageTab.LIST || tab == PageTab.RANK) {
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            AssistChip(onClick = { showFilters = true },
-                                                label = { Text("筛选 / 排序") },
-                                                leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(16.dp)) })
-                                            // Show only active criteria here. Showing the first
-                                            // ten arbitrary tags confuses categories with filters.
-                                            page.snapshot?.filters?.groups.orEmpty()
-                                                .flatMap { it.links }
-                                                .filter { it.selected }
-                                                .distinctBy { it.url }
-                                                .forEach { item ->
-                                                    FilterChip(selected = true,
-                                                        onClick = { openFilter(item.url) },
-                                                        label = { Text(item.title, maxLines = 1) })
-                                                }
-                                            if (Uri.parse(page.url).path == "/tags" &&
-                                                !Uri.parse(page.url).query.isNullOrEmpty()) {
-                                                AssistChip(onClick = { openCategory(SITE + "tags") },
-                                                    label = { Text("清除条件") })
-                                            }
-                                        }
-                                    }
-                                    if (page.snapshot?.listing?.let { "已识别 ${it.cards.size} 项" }.orEmpty().isNotBlank() && imageFailures.value > 0) {
-                                        Text(page.snapshot?.listing?.let { "已识别 ${it.cards.size} 项" }.orEmpty(), style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                                    }
-                                    val allCards = page.snapshot?.listing?.takeIf { it.url == page.url }
-                                        ?.cards.orEmpty().filter { valid(it.url) }
-                                    val cards = allCards.filterNot { hideOwned && resourceState.flags(it.url).owned }
-                                    val entityEntries = page.snapshot?.directory?.takeIf { it.url == page.url }
-                                        ?.items.orEmpty()
-                                    val pageControls = page.snapshot?.pagination?.takeIf { it.url == page.url }
-                                    val gridKey = page.url + if (cards.isEmpty() && entityEntries.isNotEmpty()) "#directory" else "#list:$coverColumns"
-                                    val gridState = remember(gridKey) {
-                                        gridStates[gridKey] ?: positions.restore(gridKey).also { gridStates.put(gridKey, it) }
-                                    }
-                                    if (!page.loading && (cards.isNotEmpty() || entityEntries.isNotEmpty()))
-                                        RememberGridPosition(gridKey, gridState, positions)
-                                    if (cards.isEmpty() && entityEntries.isNotEmpty()) {
-                                        NativeDirectoryGrid(
-                                            entries = entityEntries,
-                                            currentUrl = page.url,
-                                            userAgent = browser.settings.userAgentString,
-                                            onOpen = { openCategory(it) },
-                                            modifier = Modifier.weight(1f),
-                                            state = gridState
-                                        )
-                                        PageNavigation(pageControls, page.snapshot?.listing?.nextUrl, page.loading,
-                                            { url -> if (valid(url)) openSite(url) })
-                                    } else if (cards.isEmpty()) {
-                                        CatalogEmptyState(page.loading, page.error, if (allCards.isNotEmpty()) "当前资源均已隐藏" else page.pageStatus, Modifier.weight(1f), web::reload)
-                                        PageNavigation(pageControls, page.snapshot?.listing?.nextUrl, page.loading,
-                                            { url -> if (valid(url)) openSite(url) })
-                                    } else LazyVerticalGrid(columns = GridCells.Fixed(coverColumns),
-                                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        state = gridState,
-                                        contentPadding = PaddingValues(8.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        items(cards, key = { it.url }) { movie ->
-                                            PosterCard(movie, browser.settings.userAgentString, onImageFailure = { imageFailures.value++ }, largeCover = largeCover) { openMovie(movie) }
-                                        }
-                                        item(span = { GridItemSpan(maxLineSpan) }) {
-                                            Column {
-                                                PageNavigation(pageControls, page.snapshot?.listing?.nextUrl, page.loading,
-                                                    { url -> if (valid(url)) openSite(url) })
-                                                val scrollScope = rememberCoroutineScope()
-                                                TextButton(onClick = { scrollScope.launch { gridState.animateScrollToItem(0) } },
-                                                    modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("返回顶部") }
-                                            }
-                                        }
-                                    }
-                                    }
-                                }
-                            }
+                            PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
+                                page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
+                                hideOwned, resourceState, gridStates, positions, tagPageScroll, filterExpansion,
+                                onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
+                                onMovie = ::openMovie, onShowFilters = { showFilters = true },
+                                onDirectory = { showDirectory = it }, onRetry = web::reload,
+                                onImageFailure = { diagnostics.event("image_failed") })
                             PageTab.SEARCH -> Column(Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 OutlinedTextField(search, { search = it }, singleLine = true,
@@ -626,70 +513,28 @@ class CatalogActivity : ComponentActivity() {
                             }
                             PageTab.SAVED -> {
                                 LaunchedEffect(tab) { repository.refresh() }
-                                LazyColumn(contentPadding = PaddingValues(16.dp)) {
-                                    items(db.bookmarks.filterNot { hideOwned && resourceState.flags(it.url).owned }, key = { it.url }) { item ->
-                                        SavedPageRow(item, browser.settings.userAgentString) {
-                                            if (sameMoviePage(item.url, item.url)) openMovie(MovieCard(item.url, item.title, item.code, item.cover))
-                                            else openCategory(item.url)
-                                        }
-                                    }
-                                }
+                                SavedCatalogScreen(db.bookmarks, hideOwned, resourceState, browser.settings.userAgentString, ::openMovie, ::openCategory)
                             }
                             PageTab.MINE -> {
                                 LaunchedEffect(tab) { repository.refresh() }
-                                LazyColumn(contentPadding = PaddingValues(16.dp)) {
-                                    item {
-                                        ListItem(
-                                            headlineContent = { Text("JavDB 账号") },
-                                            supportingContent = { Text("通过官方登录页登录或刷新会话") },
-                                            leadingContent = { Icon(Icons.Default.AccountCircle, contentDescription = null) },
-                                            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                                            modifier = Modifier.clickable { openLogin() }
-                                        )
-                                    }
-                                    item {
-                                        Y115SettingsPanel(linked, link::update, link::refresh)
-                                    }
-                                    item {
-                                        Text("高级设置", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
-                                        WebModeSetting(mobilePage, { value ->
-                                            if (mobilePage != value && !page.loading) {
-                                                mobilePage = value
-                                                listPrefs.edit().putBoolean("mobile_page", value).apply()
-                                                navPrefs.edit().remove("sections_v4").apply()
-                                                web.switchMode()
-                                            }
-                                        }, page.loading)
-                                        ListItem(headlineContent = { Text("版本信息") },
-                                            supportingContent = { Text(BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_BRANCH + " · " + BuildConfig.BUILD_REVISION) })
-                                    }
-                                    item {
-                                        ListItem(headlineContent = { Text("清除网页缓存") },
-                                            modifier = Modifier.clickable { browser.clearCache(true); model.clear(); web.reload() })
-                                        ListItem(headlineContent = { Text("清除分类缓存") },
-                                            modifier = Modifier.clickable {
-                                                model.clear(clearNavigation = true)
-                                                navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").remove("sections_v4").apply()
-                                                web.reload()
-                                            })
-                                    }
-                                    item { Text("磁力库 · " + db.magnets.size, style = MaterialTheme.typography.titleLarge) }
-                                    items(db.magnets) { item ->
-                                        ListItem(headlineContent = { Text(item.label, maxLines = 2) },
-                                            supportingContent = { Text(item.size) },
-                                            modifier = Modifier.clickable {
-                                                getSystemService(ClipboardManager::class.java)
-                                                    .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri))
-                                            })
-                                    }
-                                    item { Text("浏览历史", style = MaterialTheme.typography.titleLarge) }
-                                    items(db.history.take(30), key = { it.url }) { item ->
-                                        SavedPageRow(item, browser.settings.userAgentString) {
-                                            if (sameMoviePage(item.url, item.url)) openMovie(MovieCard(item.url, item.title, item.code, item.cover))
-                                            else openCategory(item.url)
+                                CatalogSettingsScreen(db, linked, mobilePage, page.loading,
+                                    browser.settings.userAgentString, link::update, link::refresh, ::openLogin,
+                                    onMobilePage = { value ->
+                                        if (mobilePage != value && !page.loading) {
+                                            mobilePage = value
+                                            listPrefs.edit().putBoolean("mobile_page", value).apply()
+                                            navPrefs.edit().remove("sections_v4").apply()
+                                            web.switchMode()
                                         }
-                                    }
-                                }
+                                    },
+                                    onClearWeb = { browser.clearCache(true); model.clear(); web.reload() },
+                                    onClearCategories = {
+                                        model.clear(clearNavigation = true)
+                                        navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").remove("sections_v4").apply()
+                                        web.reload()
+                                    }, onOpenMovie = ::openMovie, onOpenCategory = ::openCategory,
+                                    onCopy = { item -> getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) })
                             }
                         }
                     }
@@ -702,36 +547,10 @@ class CatalogActivity : ComponentActivity() {
                         },
                         onDismiss = { showSiteMenu = false })
                 }
-                if (showFilters) {
-                    ModalBottomSheet(onDismissRequest = { showFilters = false }) {
-                        val groups = CategoryRepository.groups(page.snapshot?.takeIf { it.url == page.url })
-                        Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
-                            Text("网站分类与筛选", style = MaterialTheme.typography.titleLarge)
-                            Text("点击标签应用或取消条件；已选标签会显示高亮。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(12.dp))
-                            LazyColumn(Modifier.weight(1f), state = filterSheetScroll,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                item {
-                                    ListDisplayOptions(coverColumns) { value ->
-                                        coverColumns = value
-                                        listPrefs.edit().putInt("cover_columns", value).apply()
-                                    }
-                                }
-                                item {
-                                    CategoryFilterGroups(groups, page.url.substringBefore('?').trimEnd('/'),
-                                        filterExpansion, ::openFilter, enabled = !page.loading)
-                                }
-                            }
-                            Button(onClick = {
-                                showFilters = false
-                                openWeb(page.url)
-                            }, modifier = Modifier.fillMaxWidth()) { Text("在网站查看全部筛选项") }
-                            Spacer(Modifier.height(12.dp))
-                        }
-                    }
-                }
+                if (showFilters) CatalogFilterSheet(page, coverColumns, filterExpansion, filterSheetScroll,
+                    onColumns = { value -> coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
+                    onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
+                    onDismiss = { showFilters = false })
                 if (showMagnets) {
                     val origin = page.url.takeIf { valid(it) }
                     val magnets = page.snapshot?.magnets.orEmpty().filter { origin != null && it.pageUrl == origin }

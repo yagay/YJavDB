@@ -46,15 +46,18 @@ internal class CatalogPageModel : ViewModel() {
         mutable.value = mutable.value.copy(canGoBack = back, canGoForward = forward)
     }
     fun fail(url: String, error: String, rendererGone: Boolean = false) {
-        if (mutable.value.url == url) mutable.value = mutable.value.copy(loading = false, error = error,
-            snapshot = null, rendererGone = rendererGone)
+        if (mutable.value.url == url) {
+            cache.remove(key(url))
+            mutable.value = mutable.value.copy(loading = false, error = error, snapshot = null, rendererGone = rendererGone)
+        }
     }
     fun accept(value: PageSnapshot) {
         val current = mutable.value
         if (current.url != value.url || current.loading || current.error != null) return
         val navigation = value.navigation?.takeIf { it.links.isNotEmpty() || it.menu.isNotEmpty() || it.categories.isNotEmpty() }
         val merged = navigation?.let { current.navigation?.merge(it) ?: it } ?: current.navigation
-        if (value.usable()) cache.put(key(value.url), Cached(value, System.currentTimeMillis()))
+        if (value.blocked) cache.remove(key(value.url))
+        else if (value.usable()) cache.put(key(value.url), Cached(value.copy(elapsedMs = 0), System.currentTimeMillis()))
         // Timing is diagnostic-only; equal DOM content should not recompose the UI.
         mutable.value = current.copy(snapshot = value.copy(elapsedMs = 0), navigation = merged)
     }

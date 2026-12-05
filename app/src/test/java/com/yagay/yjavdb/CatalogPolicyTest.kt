@@ -44,4 +44,41 @@ class CatalogPolicyTest {
         assertEquals(second,model.state.value.url)
         assertNull(model.state.value.snapshot)
     }
+
+    @Test fun blockedPageInvalidatesPreviouslyCachedSnapshot() {
+        val model = CatalogPageModel()
+        val url = "https://javdb.com/"
+        val listing = MovieListing(url, "list", listOf(MovieCard("https://javdb.com/v/a", "a", "", "")), "")
+        model.start(url, false)
+        model.finish(url, false, false)
+        model.accept(PageSnapshot(url, PageKind.HOME, listing = listing))
+        model.start(url, false)
+        assertNotNull(model.state.value.snapshot)
+        model.finish(url, false, false)
+        model.accept(PageSnapshot(url, PageKind.HOME, blocked = true))
+        model.start(url, false)
+        assertNull(model.state.value.snapshot)
+    }
+
+    @Test fun failureInvalidatesCachedRoute() {
+        val model = CatalogPageModel()
+        val url = "https://javdb.com/"
+        model.start(url, false)
+        model.finish(url, false, false)
+        model.accept(PageSnapshot(url, PageKind.HOME, listing = MovieListing(url, "list",
+            listOf(MovieCard("https://javdb.com/v/a", "a", "", "")), "")))
+        model.start(url, false)
+        model.fail(url, "network")
+        model.start(url, false)
+        assertNull(model.state.value.snapshot)
+    }
+
+    @Test fun sameDestinationInDifferentCategoryPathsIsNotDiscarded() {
+        val route = "https://javdb.com/"
+        val target = route + "?filter=1"
+        val existing = FilterGroup("A", listOf(FilterLink("same",target,false)), listOf("Root","A"))
+        val home = HomeOptions(route, emptyList(), listOf(HomeOption("same",target,false,1,false,listOf("Root","B"))), emptyList(),0)
+        val groups = homeFilterGroups(home, SiteFilters(route,listOf(existing)))
+        assertEquals(setOf(listOf("Root","A"),listOf("Root","B")), groups.map { it.categoryPath() }.toSet())
+    }
 }

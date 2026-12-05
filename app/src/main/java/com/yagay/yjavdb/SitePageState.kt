@@ -28,5 +28,6 @@ internal class PageCache<T>(private val capacity: Int = 24) {
         entries[url] = value
         while (entries.size > capacity) entries.remove(entries.keys.first())
     }
+    fun remove(url: String) = entries.remove(url)
     fun clear() = entries.clear()
 }
