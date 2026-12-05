@@ -39,7 +39,7 @@ internal fun Y115SettingsPanel(state: LinkState, update: (LinkSettings) -> Unit,
         trailingContent = { Switch(settings.enabled, { update(settings.copy(enabled = it)) }) })
     ListItem(headlineContent = { Text("隐藏 115 已有资源") },
         trailingContent = { Switch(settings.hideOwned, { update(settings.copy(hideOwned = it)) }, enabled = settings.enabled) })
-    Text("计入已有状态", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+    Text("计入已有状态", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = CatalogStyle.pagePadding, top = CatalogStyle.gridPadding))
     ListItem(headlineContent = { Text("已保存") }, trailingContent = {
         Switch(settings.saved, { update(settings.copy(saved = it)) }, enabled = settings.enabled) })
     ListItem(headlineContent = { Text("已播放") }, trailingContent = {

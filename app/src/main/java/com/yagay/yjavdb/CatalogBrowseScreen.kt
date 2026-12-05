@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirectory: Boolean,
     coverColumns: Int, userAgent: String, hideOwned: Boolean, resourceState: ResourceState,
-    gridStates: PageCache<LazyGridState>, positions: CatalogPositionStore, tagPageScroll: LazyListState,
+    positions: CatalogPositionStore, tagPageScroll: LazyListState,
     filterExpansion: SectionExpansion, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
     onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit) {
@@ -81,11 +81,11 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
             ?.items.orEmpty()
         val pageControls = page.snapshot?.pagination?.takeIf { it.url == page.url }
         val gridKey = page.url + if (allCards.isEmpty() && entityEntries.isNotEmpty()) "#directory" else "#list:$coverColumns"
-        val gridState = remember(gridKey) {
-            gridStates[gridKey] ?: positions.restore(gridKey).also { gridStates.put(gridKey, it) }
-        }
-        if (cards.isNotEmpty() || entityEntries.isNotEmpty())
-            RememberGridPosition(gridKey, gridState, positions)
+        val keys = if (allCards.isEmpty()) entityEntries.map { it.url } else cards.map { it.url }
+        val gridState = if (keys.isNotEmpty()) remember(gridKey) {
+            positions.restore(gridKey, keys)
+        } else remember(gridKey) { LazyGridState() }
+        if (keys.isNotEmpty()) RememberGridPosition(gridKey, gridState, positions, keys)
         if (allCards.isEmpty() && entityEntries.isNotEmpty()) {
             NativeDirectoryGrid(
                 entries = entityEntries,
@@ -104,9 +104,9 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         } else LazyVerticalGrid(columns = GridCells.Fixed(coverColumns),
             modifier = Modifier.weight(1f).fillMaxWidth(),
             state = gridState,
-            contentPadding = PaddingValues(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            contentPadding = PaddingValues(CatalogStyle.gridPadding),
+            horizontalArrangement = Arrangement.spacedBy(CatalogStyle.gridGap),
+            verticalArrangement = Arrangement.spacedBy(CatalogStyle.rowGap)) {
             items(cards, key = { it.url }) { movie ->
                 PosterCard(movie, userAgent, onImageFailure = onImageFailure, largeCover = coverColumns == 1) { onMovie(movie) }
             }

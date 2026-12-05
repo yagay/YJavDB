@@ -131,3 +131,7 @@ Category menus and filter sheets use individually keyed lazy rows, rather than c
 ### Presentation state and shared input controls
 
 CatalogUiState centralizes tab transitions, route-local overlays, and saved presentation state. Transient dialogs close on route changes, while same-path filters remain open. The browser bar and search form share standard keyboard actions. The bottom navigation uses Material 3's default inset-aware size.
+
+### List restoration and failure diagnostics
+
+List positions store a hashed item anchor, offset and timestamp; existing numeric positions are still readable. Visible grids share spacing and card shape tokens. Cover requests retain Coil's cache and suppress duplicate error callbacks. Native diagnostics can be exported during load errors, with an optional time-bounded DOM structure section and bounded event counts. Report writing runs on IO.

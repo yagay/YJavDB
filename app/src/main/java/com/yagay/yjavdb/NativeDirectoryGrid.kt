@@ -29,19 +29,19 @@ internal fun NativeDirectoryGrid(
         columns = GridCells.Fixed(2),
         state = state,
         modifier = modifier,
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(CatalogStyle.gridPadding),
+        horizontalArrangement = Arrangement.spacedBy(CatalogStyle.gridGap),
+        verticalArrangement = Arrangement.spacedBy(CatalogStyle.rowGap)
     ) {
         items(entries, key = { it.url }) { entry ->
             Card(modifier = Modifier.fillMaxWidth().clickable { onOpen(entry.url) },
-                shape = RoundedCornerShape(12.dp)) {
+                shape = RoundedCornerShape(CatalogStyle.cardRadius)) {
                 if (entry.cover.isNotBlank()) {
                     CoverImage(url = entry.cover, referrer = currentUrl, userAgent = userAgent,
                         title = entry.title, modifier = Modifier.fillMaxWidth().height(146.dp))
                 }
                 Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(CatalogStyle.cardTextPadding),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold)
             }

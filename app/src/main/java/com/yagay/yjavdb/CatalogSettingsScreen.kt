@@ -24,7 +24,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(if (pages.isEmpty()) "暂无收藏" else "当前收藏均已隐藏")
         }
-    } else LazyColumn(contentPadding = PaddingValues(12.dp)) {
+    } else LazyColumn(contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
         items(visible, key = { it.url }) { item ->
             SavedPageRow(item, userAgent) {
                 if (sameMoviePage(item.url,item.url)) onMovie(MovieCard(item.url,item.title,item.code,item.cover))
@@ -38,10 +38,10 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, onMobilePage: (Boolean) -> Unit,
-    onClearWeb: () -> Unit, onClearCategories: () -> Unit, onOpenMovie: (MovieCard) -> Unit,
+    onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
         item {
             SettingsSection("账号", openSection == "account", { openSection = if (openSection == "account") "" else "account" }) {
                 ListItem(headlineContent = { Text("JavDB 账号") },
@@ -60,6 +60,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                 WebModeSetting(mobilePage, onMobilePage, loading)
                 ListItem(headlineContent = { Text("清除网页缓存") }, modifier = Modifier.clickable(onClick = onClearWeb))
                 ListItem(headlineContent = { Text("清除分类缓存") }, modifier = Modifier.clickable(onClick = onClearCategories))
+                ListItem(headlineContent = { Text("导出应用诊断") }, modifier = Modifier.clickable(onClick = onDiagnostics))
                 ListItem(headlineContent = { Text("版本信息") },
                     supportingContent = { Text(BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_BRANCH + " · " + BuildConfig.BUILD_REVISION) })
             }

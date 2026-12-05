@@ -7,14 +7,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.WebSettings
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebResourceError
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -22,21 +16,12 @@ import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -44,21 +29,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.ContentScale
-import org.json.JSONArray
-import java.net.URI
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.lifecycle.LifecycleEventObserver
+import kotlin.coroutines.resume
 import androidx.lifecycle.Lifecycle
 
 private val light = lightColorScheme(primary = Color(0xFF4A8C2A), background = Color(0xFFFDFDF8))
@@ -105,7 +79,6 @@ class CatalogActivity : ComponentActivity() {
         val positions = CatalogPositionStore(this)
         val loginMode = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
-        val structureJs = assets.open("diagnose_page_structure.js").bufferedReader().use { it.readText() }
         val web = CatalogWebController(this, lifecycleScope, model,
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value }, diagnostics,
             onSnapshot = { snapshot ->
@@ -119,43 +92,9 @@ class CatalogActivity : ComponentActivity() {
             onVisit = { url, title -> repository.visit(url, title) }, onRendererRetry = { recreate() })
         controller = web
         val browser = web.webView
-        var pendingStructureReport: String? = null
-        val saveStructureReport = registerForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
-        ) { destination ->
-            val report = pendingStructureReport
-            pendingStructureReport = null
-            if (destination != null && report != null) {
-                val success = runCatching {
-                    contentResolver.openOutputStream(destination)?.use { stream ->
-                        stream.write(report.toByteArray(Charsets.UTF_8))
-                    } ?: error("Unable to open destination")
-                }.isSuccess
-                android.widget.Toast.makeText(this, if (success) "诊断报告已保存" else "保存失败",
-                    android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-        fun exportStructureReport() {
-            val url = browser.url ?: return
-            val current = model.state.value
-            if (!valid(url) || current.loading || loginMode.value || pendingStructureReport != null) {
-                android.widget.Toast.makeText(this, "请先打开并加载普通网页", android.widget.Toast.LENGTH_SHORT).show()
-                return
-            }
-            browser.evaluateJavascript(structureJs) { value ->
-                if (browser.url != url || loginMode.value || isDestroyed || isFinishing) return@evaluateJavascript
-                val report = runCatching { org.json.JSONObject(JSONArray("[$value]").getString(0)) }.getOrNull()
-                    ?: org.json.JSONObject()
-                report.put("appVersion", BuildConfig.VERSION_NAME)
-                report.put("revision", BuildConfig.BUILD_REVISION)
-                report.put("mode", if (listPrefs.getBoolean("mobile_page", false)) "mobile" else "desktop")
-                report.put("recognizedTabs", model.state.value.snapshot?.home?.tabs?.size ?: 0)
-                report.put("recognizedFilters", model.state.value.snapshot?.filters?.groups?.size ?: 0)
-                report.put("events", diagnostics.export())
-                pendingStructureReport = report.toString(2)
-                saveStructureReport.launch("YJavDB-diagnostics-" + System.currentTimeMillis() + ".json")
-            }
-        }
+        val reports = CatalogReportExporter(this, model, browser, diagnostics,
+            { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value })
+        fun exportStructureReport() = reports.export()
         web.open(incomingLink?.second ?: savedInstanceState?.getString("catalog_route")?.takeIf(::valid) ?: SITE)
         fun openSite(url: String) { if (valid(url)) web.open(url) }
         fun openLogin() {
@@ -183,7 +122,6 @@ class CatalogActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalResourceState provides resourceState) {
                 val ui = rememberSaveable(saver = CatalogUiState.Saver) { CatalogUiState() }
                 var tab by ui.tab
-                val gridStates = remember { PageCache<LazyGridState>() }
                 var coverColumns by remember { mutableIntStateOf(listPrefs.getInt("cover_columns", if (listPrefs.getBoolean("large_cover", false)) 1 else 3).coerceIn(1, 3)) }
                 var mobilePage by remember { mutableStateOf(listPrefs.getBoolean("mobile_page", false)) }
                 var showSiteMenu by ui.showSiteMenu
@@ -384,7 +322,7 @@ class CatalogActivity : ComponentActivity() {
                         } else when (tab) {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
-                                hideOwned, resourceState, gridStates, positions, tagPageScroll, filterExpansion,
+                                hideOwned, resourceState, positions, tagPageScroll, filterExpansion,
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
@@ -415,7 +353,7 @@ class CatalogActivity : ComponentActivity() {
                                         model.clear(clearNavigation = true)
                                         navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").remove("sections_v4").apply()
                                         web.reload()
-                                    }, onOpenMovie = ::openMovie, onOpenCategory = ::openCategory,
+                                    }, onDiagnostics = ::exportStructureReport, onOpenMovie = ::openMovie, onOpenCategory = ::openCategory,
                                     onCopy = { item -> getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) })
                             }

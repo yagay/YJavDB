@@ -22,12 +22,15 @@ import coil.request.ImageRequest
 internal fun CoverImage(url: String, referrer: String, userAgent: String, title: String,
                        modifier: Modifier = Modifier, onFailure: () -> Unit = {}, workUrl: String? = null) {
     val context = LocalContext.current
-    var failed by remember(url) { mutableStateOf(false) }
-    val request = remember(url, referrer, userAgent) {
+    var failed by remember(url, referrer, userAgent) { mutableStateOf(false) }
+    val request = remember(url, referrer, userAgent, context) {
         if (!url.startsWith("https://")) null else ImageRequest.Builder(context)
             .data(url)
             .setHeader("Referer", referrer.takeIf { valid(it) } ?: SITE)
             .setHeader("User-Agent", userAgent)
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .crossfade(false)
             .build()
     }
     Box(modifier, contentAlignment = Alignment.Center) {
@@ -38,8 +41,8 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 onError = {
+                    if (!failed) onFailure()
                     failed = true
-                    onFailure()
                 },
                 onSuccess = { failed = false })
         }
@@ -51,19 +54,19 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
             }
         }
         if (workUrl != null) ResourceBadges(LocalResourceState.current.flags(workUrl),
-            Modifier.align(Alignment.TopEnd).padding(4.dp))
+            Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset))
     }
 }
 
 @Composable
 internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier) {
     if (!flags.ltx && !flags.owned) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (flags.ltx) Surface(color = Color(0xFF405C95), shape = RoundedCornerShape(5.dp)) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(CatalogStyle.badgeGap)) {
+        if (flags.ltx) Surface(color = Color(0xFF405C95), shape = RoundedCornerShape(CatalogStyle.badgeRadius)) {
             Text("LTX", color = Color.White, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
         }
-        if (flags.owned) Surface(color = Color(0xFF287A43), shape = RoundedCornerShape(5.dp)) {
+        if (flags.owned) Surface(color = Color(0xFF287A43), shape = RoundedCornerShape(CatalogStyle.badgeRadius)) {
             Text("115", color = Color.White, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
         }
@@ -73,11 +76,11 @@ internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier)
 @Composable
 internal fun PosterCard(movie: MovieCard, userAgent: String, onImageFailure: () -> Unit, largeCover: Boolean = false, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp)) {
+        shape = RoundedCornerShape(CatalogStyle.cardRadius)) {
         CoverImage(url = movie.cover, referrer = movie.url, userAgent = userAgent,
             title = movie.title, modifier = Modifier.fillMaxWidth().aspectRatio(if (largeCover) 1.45f else 0.70f),
             onFailure = onImageFailure, workUrl = movie.url)
-        Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(CatalogStyle.cardTextPadding)) {
             Text(movie.code.ifBlank { "影片" }, fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
             Text(movie.title, style = MaterialTheme.typography.labelSmall,

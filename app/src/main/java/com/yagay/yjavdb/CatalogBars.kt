@@ -30,9 +30,11 @@ internal fun CatalogTopBar(tab: PageTab, login: Boolean, webMode: Boolean, webDe
             }
         },
         actions = {
-            if (!login && !rendererGone) {
-                if (detail && !webMode && !webDetail) IconButton(onClick = if (webDetail) onNative else onToggleWebDetail) {
-                    Icon(if (webDetail) Icons.Default.ViewAgenda else Icons.Default.Language, "切换网页显示")
+            if (rendererGone) {
+                IconButton(onClick = onDiagnostics) { Icon(Icons.Default.Info, "导出应用诊断") }
+            } else if (!login) {
+                if (detail && !webMode && !webDetail) IconButton(onClick = onToggleWebDetail) {
+                    Icon(Icons.Default.Language, "切换网页显示")
                 }
                 if (!webMode && !detail && tab in setOf(PageTab.HOME, PageTab.LIST, PageTab.RANK))
                     IconButton(onClick = onFilter) { Icon(Icons.Default.Tune, "分类筛选") }
@@ -44,7 +46,7 @@ internal fun CatalogTopBar(tab: PageTab, login: Boolean, webMode: Boolean, webDe
                             leadingIcon = { Icon(Icons.Default.AccountCircle, null) })
                         DropdownMenuItem(text = { Text("浏览完整网页") }, onClick = { menu = false; onWeb() },
                             leadingIcon = { Icon(Icons.Default.OpenInBrowser, null) })
-                        DropdownMenuItem(text = { Text("导出应用诊断") }, enabled = !loading,
+                        DropdownMenuItem(text = { Text("导出应用诊断") },
                             onClick = { menu = false; onDiagnostics() }, leadingIcon = { Icon(Icons.Default.Info, null) })
                         DropdownMenuItem(text = { Text("刷新数据") }, onClick = { menu = false; onRefresh() },
                             leadingIcon = { Icon(Icons.Default.Refresh, null) })

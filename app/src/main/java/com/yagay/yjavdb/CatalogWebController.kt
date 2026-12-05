@@ -131,7 +131,14 @@ internal class CatalogWebController(
                 parseJob?.join()
                 val latest = model.state.value.snapshot
                 if (expected == generation && !failed &&
-                    (acceptedGeneration != expected || latest?.usable() != true || (latest.kind == PageKind.DETAIL && latest.magnetRows.isNullOrEmpty()))) parse(true)
+                    (acceptedGeneration != expected || latest?.usable() != true || (latest.kind == PageKind.DETAIL && latest.magnetRows.isNullOrEmpty()))) {
+                    parse(true)
+                    parseJob?.join()
+                    if (expected == generation && !failed && acceptedGeneration != expected) {
+                        diagnostics.event("parse_exhausted")
+                        model.fail(currentRoute(), "网页解析失败，请重试或打开网页模式")
+                    }
+                }
             }
         }
     }
@@ -142,7 +149,21 @@ internal class CatalogWebController(
         if (destroyed || failed || login() || state.loading || url != state.url || !valid(url) || parseJob?.isActive == true) return
         val expected = generation
         parseJob = scope.launch {
-            val snapshot = withTimeoutOrNull(8_000) { parser.read(webView, url, force) } ?: return@launch
+            val snapshot = try {
+                withTimeout(8_000) { parser.read(webView, url, force) }
+            } catch (_: TimeoutCancellationException) {
+                diagnostics.event("parse_timeout")
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                diagnostics.event("parse_error")
+                null
+            }
+            if (snapshot == null) {
+                if (force && expected == generation) diagnostics.event("parse_no_snapshot")
+                return@launch
+            }
             if (destroyed || failed || login() || expected != generation || webView.url != url) return@launch
             acceptedGeneration = expected
             model.accept(snapshot)
