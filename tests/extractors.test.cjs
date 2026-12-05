@@ -574,3 +574,18 @@ const selectedFilters = run('extract_filters.js', {
 assert.ok(selectedFilters.groups[0].links.some(x=>x.title==='Current choice' && x.selected && x.disabled));
 assert.ok(selectedFilters.groups[0].links.some(x=>x.title==='Other choice' && !x.selected && !x.disabled));
 console.log('PASS: selected button is retained without inventing a clickable action');
+
+const unnamedGroup = (links) => ({
+  parentElement:null, children:[], getAttribute:()=>null, closest:()=>null,
+  matches:()=>false, querySelectorAll:selector=>selector==='a[href]'?links:[]
+});
+const groupOne = unnamedGroup([choice('A', '/?status=a&order=old', false), choice('B','/?status=b&order=old',true)]);
+const groupTwo = unnamedGroup([choice('C','/?status=b&order=new',false), choice('D','/?status=b&order=old',true)]);
+const independent = run('extract_filters.js', {
+  querySelectorAll:selector=>selector.includes('.filter-panel')?[groupOne,groupTwo]:[]
+}, 'https://javdb.com/?status=b&order=old');
+assert.equal(independent.groups.length,2);
+assert.notDeepEqual(independent.groups[0].path,independent.groups[1].path);
+assert.notEqual(independent.groups[0].id,independent.groups[1].id);
+assert.equal(independent.groups[1].links[0].url,'https://javdb.com/?status=b&order=new');
+console.log('PASS: independent unnamed controls retain separate group identities and exact target URLs');

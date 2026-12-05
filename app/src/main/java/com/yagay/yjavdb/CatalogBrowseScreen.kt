@@ -77,6 +77,18 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         val allCards = page.snapshot?.listing?.takeIf { it.url == page.url }
             ?.cards.orEmpty().filter { valid(it.url) }
         val cards = allCards.filterNot { hideOwned && resourceState.flags(it.url).owned }
+        val diagnostics = LocalCatalogDiagnostics.current
+        LaunchedEffect(page.url, page.loading, allCards.size, cards.size, hideOwned) {
+            if (!page.loading && page.snapshot?.url == page.url) {
+                diagnostics?.event("list_display", "website" to allCards.size, "visible" to cards.size,
+                    "hidden" to (allCards.size - cards.size), "hideEnabled" to hideOwned.asLog())
+            }
+        }
+        if (allCards.size > cards.size) {
+            Text("网页 ${allCards.size} 项 · 本地隐藏 ${allCards.size - cards.size} 项",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
         val entityEntries = page.snapshot?.directory?.takeIf { it.url == page.url }
             ?.items.orEmpty()
         val pageControls = page.snapshot?.pagination?.takeIf { it.url == page.url }

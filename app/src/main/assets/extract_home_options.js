@@ -29,7 +29,7 @@
     const inSort = !!sortGroup || /^(sorted by|sort by)|排序$/i.test(title);
     const layout = /^(large cover|small cover|大封面|小封面|大圖|小圖)$/i.test(title);
     if (layout) return;
-    const selected = node.matches('.is-active,.active,.selected,.is-selected,.is-info,.is-link,[aria-selected="true"],[aria-current="page"]') ||
+    const selected = node.matches('.is-active,.active,.selected,.is-selected,[aria-selected="true"],[aria-current="page"]') ||
       !!node.closest('li.is-active,li.active');
     const hasTarget = !!raw && !/^\s*(?:#|javascript:)/i.test(raw);
     // Keep a selected non-navigable control for state display, never invent an action.

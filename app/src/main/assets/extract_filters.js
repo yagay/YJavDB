@@ -9,7 +9,7 @@
   };
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   // Preserve actual group headings from the DOM rather than inventing levels.
-  const groupSelector = '.filter-panel,.filter-group,.filter-section,.filters,.filter,.tag-list,.tag-group,.tag-category,.category-group,.category-section,fieldset,details,[data-category-group],[data-filter-group]';
+  const groupSelector = '.filter-panel,.filter-group,.filter-section,.filters,.filter,.tag-list,.tag-group,.tag-category,.category-group,.category-section,fieldset,details,[data-category-group],[data-filter-group],.buttons.has-addons,.dropdown-content,.tabs.is-toggle,.sort-options,.sort,.sort-list,.ranking-tabs,.movie-list-filter,.movie-filter,.filter-buttons,.movie-list-header,.filter-box,.filter-options';
   const directHeading = el => {
     const named = clean(el?.getAttribute?.('aria-label') || el?.getAttribute?.('data-title') || el?.getAttribute?.('data-label'));
     if (named) return named;
@@ -94,15 +94,20 @@
     '.buttons.has-addons', '.dropdown-content', '.tabs.is-toggle',
     '.tag-group', '.category-group', '.category-section', 'fieldset', 'details', '[data-category-group]', '[data-filter-group]'
   ].join(',');
+  let anonymous = 0;
   document.querySelectorAll(containers).forEach(el => {
     if (el.closest('.movie-list .item, .movie-box, .video-item, header, nav, .navbar, footer')) return;
-    const title = directHeading(el) || (el.matches?.('.sort-options,.sort,.sort-list') ? '排序' : '筛选');
+    const heading = directHeading(el);
     // An ancestor must not duplicate links that belong to a nested group.
-    const local = anchors(el).filter(item => !item.owner || item.owner === el ||
-      !el.contains?.(item.owner));
-    const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(title) ||
+    const local = anchors(el).filter(item => (!item.owner || item.owner === el ||
+      !el.contains?.(item.owner)) && !/^(?:large cover|small cover|大封面|小封面|大圖|小圖)$/i.test(clean(item.title)));
+    const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(heading) ||
       local.some(item => /^(?:sorted by|sort by)|排序$/i.test(clean(item.title)));
     const rank = el.matches?.('.ranking-tabs') && /^\/rankings(?:\/|$)/.test(currentPath);
+    if (!local.some(item => item.url && isFilterTarget(item.url))) return;
+    // Unlabelled sibling groups remain separate. Never fold different controls
+    // into a single synthetic group solely because the website omitted headings.
+    const title = heading || (sort ? '排序' : '筛选 ' + (++anonymous));
     add(title, local, ancestorPath(el, title), sort ? 'SORT' : rank ? 'SINGLE' : 'LINK');
   });
   // Desktop JavDB filters may be GET forms with <select>/<option> or radio inputs.

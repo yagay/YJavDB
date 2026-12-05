@@ -167,7 +167,12 @@ class CatalogActivity : ComponentActivity() {
                         diagnostics.event("filter_rejected", "loading" to current.loading.asLog())
                         return
                     }
+                    if (url == current.url) {
+                        diagnostics.event("filter_same_route")
+                        return
+                    }
                     diagnostics.event("filter_apply")
+                    positions.resetForFilter(url)
                     web.beginFilter(url, snapshot)
                     val target = Uri.parse(url)
                     val keepChooser = tab == PageTab.LIST && showDirectory &&

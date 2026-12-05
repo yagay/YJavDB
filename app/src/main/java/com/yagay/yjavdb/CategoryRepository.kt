@@ -15,13 +15,9 @@ internal fun homeOptionLabel(title: String): String = when (title.trim().lowerca
 
 /** Combine both page extractors without losing the hierarchy or original destinations. */
 internal fun homeFilterGroups(options: HomeOptions?, fallback: SiteFilters?): List<FilterGroup> {
-    val homeItems = options?.filters.orEmpty() + options?.sorting.orEmpty()
-    val parsed = fallback?.groups.orEmpty().map { group ->
-        group.copy(links = group.links.map { link ->
-            val matches = homeItems.filter { it.url == link.url && homeOptionLabel(it.title) == homeOptionLabel(link.title) }
-            if (matches.isEmpty()) link else link.copy(selected = matches.any { it.selected }, disabled = matches.all { it.disabled })
-        })
-    }
+    // The structured extractor is authoritative for controls already observed.
+    // A secondary extractor may fill missing controls, not override DOM state.
+    val parsed = fallback?.groups.orEmpty()
     fun supplement(items: List<HomeOption>, role: GroupRole): List<FilterGroup> =
         items.groupBy { it.group to it.path }.mapNotNull { (key, candidates) ->
             val covered = parsed.filter { it.role == role && (key.second.isEmpty() || it.categoryPath() == key.second) }
