@@ -118,7 +118,6 @@ class CatalogActivity : ComponentActivity() {
         val pageStatus = mutableStateOf("正在加载桌面网站...")
         val loginMode = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
-        val loginStatus = mutableStateOf("在 JavDB 官方网页中登录；账号和密码不会经过 App 自建表单。")
         var generation = 0
         fun decode(value: String): String? = runCatching { JSONArray("[" + value + "]").getString(0) }.getOrNull()
         lateinit var browser: WebView
@@ -269,13 +268,7 @@ class CatalogActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     loading.value = false
                     currentUrl.value = url ?: SITE
-                    if (loginMode.value) {
-                        CookieManager.getInstance().flush()
-                        loginStatus.value = if (url?.let { it.contains("/login") || it.contains("/sign_in") } == true)
-                            "请在网页内完成登录和验证码；完成后点击下方「返回 App」。"
-                        else "页面已跳转。请确认网站显示已登录，再点击「返回 App」。"
-                        return
-                    }
+                    if (loginMode.value) return
                     detailStatus.value = "网页加载完成，正在解析桌面详情..."
                     parsePage()
                     val expectedUrl = url
@@ -312,16 +305,11 @@ class CatalogActivity : ComponentActivity() {
             if (!loginMode.value) {
                 loginReturnUrl.value = browser.url?.takeIf { valid(it) && !it.contains("/login") } ?: SITE
                 loginMode.value = true
-                loginStatus.value = "通过 JavDB 官方网页完成登录；密码和验证码只提交给网站。"
-                // Login uses a touch-friendly mobile webpage. Data extraction returns to desktop mode.
-                browser.settings.userAgentString = WebSettings.getDefaultUserAgent(this)
-                browser.loadUrl(SITE + "login")
             }
         }
         fun finishLogin() {
             CookieManager.getInstance().flush()
             loginMode.value = false
-            browser.settings.userAgentString = desktopUserAgent(this)
             browser.loadUrl(loginReturnUrl.value.takeIf { valid(it) } ?: SITE)
         }
         setContent {
@@ -413,7 +401,6 @@ class CatalogActivity : ComponentActivity() {
                     incomingLink?.let { (_, url) ->
                         if (loginMode.value) {
                             loginMode.value = false
-                            browser.settings.userAgentString = desktopUserAgent(this@CatalogActivity)
                         }
                         nativePage(url)
                     }
@@ -539,7 +526,7 @@ class CatalogActivity : ComponentActivity() {
                     }
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)) {
-                        if (loading.value) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (loading.value && !loginMode.value) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (webMode && !loginMode.value) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
@@ -561,24 +548,17 @@ class CatalogActivity : ComponentActivity() {
                         // One persistent WebView keeps login cookies and performs only user-driven page loading.
                         AndroidView(
                             factory = { browser },
-                            modifier = if (loginMode.value || webMode || selected != null && webDetail)
+                            modifier = if (!loginMode.value && (webMode || selected != null && webDetail))
                                 Modifier.fillMaxWidth().weight(1f)
                             else Modifier.fillMaxWidth().height(1.dp)
                         )
                         if (loginMode.value) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(loginStatus.value, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedButton(onClick = { browser.reload() }, modifier = Modifier.weight(1f)) {
-                                        Text("刷新登录页")
-                                    }
-                                    Button(onClick = { finishLogin() }, modifier = Modifier.weight(1f)) {
-                                        Text("返回 App")
-                                    }
-                                }
-                            }
+                            OfficialLoginPanel(
+                                loginUrl = SITE + "login",
+                                isAllowed = ::valid,
+                                onDone = ::finishLogin,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
                         } else if (webMode || selected != null && webDetail) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
