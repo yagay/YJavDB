@@ -13,8 +13,8 @@ import kotlin.coroutines.resume
  * never interpreted as an empty successful response. */
 internal object ResourceHtmlParser {
     private val challenge = Regex("just a moment|cloudflare|captcha|access denied|安全驗證|安全验证|verify you are human", RegexOption.IGNORE_CASE)
-    private val selectors = "a[href], [data-magnet], [data-clipboard-text]"
-    private val attrs = listOf("href","data-magnet","data-clipboard-text")
+    private val selectors = "[href], [data-magnet], [data-magnet-url], [data-clipboard-text]"
+    private val attrs = listOf("href","data-magnet","data-magnet-url","data-clipboard-text")
     private val size = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:TiB|GiB|MiB|KiB|TB|GB|MB|KB)\\b",RegexOption.IGNORE_CASE)
     fun parse(html: String, url: String): ResourceReadResult {
         if (workKey(url) == null) return ResourceReadResult.Retry
@@ -30,9 +30,16 @@ internal object ResourceHtmlParser {
             val uri = attrs.asSequence().map { node.attr(it).trim() }
                 .firstOrNull { MagnetTools.hash(it) != null } ?: return@forEach
             val row = node.closest("tr, .item, .magnet-name, .panel-block, li, article") ?: node.parent() ?: node
-            val mixed = row.select(selectors).any { item -> attrs.any { item.attr(it).trim().startsWith("ed2k:",true) } }
+            val hash = MagnetTools.hash(uri)
+            val mixed = row.select(selectors).any { item -> attrs.any { attr ->
+                val raw = item.attr(attr).trim()
+                raw.startsWith("ed2k:",true) || MagnetTools.hash(raw)?.let { it != hash } == true
+            } }
             val info = row.text().take(300)
-            val label = if (mixed) node.attr("title").ifBlank { node.text() } else info
+            val own = sequenceOf(node.attr("data-filename"),node.attr("data-torrent-name"),node.attr("title"),node.text())
+                .firstOrNull { it.isNotBlank() }.orEmpty()
+            val label = if (mixed) own else row.selectFirst(".torrent-name,.torrent-title,.magnet-name,.file-name,.filename")?.text()
+                ?.takeIf { it.isNotBlank() } ?: own.ifBlank { info }
             if (rows.size < 300) rows.add(Magnet(uri,label.ifBlank { "磁力链接" }.take(240),size.find(info)?.value.orEmpty(),url))
         }
         if (rows.isEmpty()) return ResourceReadResult.NeedsRendering
@@ -63,6 +70,7 @@ internal class ResourceHttpReader(private val diagnostics: CatalogDiagnostics) {
                 override fun onResponse(call: Call, response: Response) {
                     response.use { res ->
                         val code = res.code
+                        var bytes = 0L
                         val result = try {
                             when {
                                 code == 401 -> ResourceReadResult.Login
@@ -80,12 +88,18 @@ internal class ResourceHttpReader(private val diagnostics: CatalogDiagnostics) {
                                     else {
                                         val source = body.source()
                                         if (source.request(MAX_BYTES + 1)) ResourceReadResult.Retry
-                                        else ResourceHtmlParser.parse(source.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8),url)
+                                        else {
+                                            bytes = source.buffer.size
+                                            val parseStart = SystemClock.elapsedRealtime()
+                                            val result = ResourceHtmlParser.parse(source.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8),url)
+                                            diagnostics.event("preview_html_parse","ms" to (SystemClock.elapsedRealtime()-parseStart))
+                                            result
+                                        }
                                     }
                                 }
                             }
                         } catch (_: Exception) { ResourceReadResult.Retry }
-                        finish(result,code,res.body?.contentLength()?.coerceAtLeast(0) ?: 0)
+                        finish(result,code,bytes)
                     }
                 }
             })

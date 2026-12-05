@@ -36,4 +36,14 @@ class CatalogDiagnosticsTest {
         assertEquals(0, restarted.persisted().length())
         restarted.setEnabled(true)
     }
+    @Test fun repeatedStateIsLoggedOnlyOnChange() {
+        val log = CatalogDiagnostics()
+        log.changed("sample","item","value" to 1)
+        log.changed("sample","item","value" to 1)
+        log.changed("sample","item","value" to 2)
+        assertEquals(2,log.summary().getInt("sample"))
+        log.clear()
+        log.changed("sample","item","value" to 2)
+        assertEquals(1,log.summary().getInt("sample"))
+    }
 }

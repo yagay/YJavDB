@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,12 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
             ?.cards.orEmpty().filter { valid(it.url) }
         val cards = allCards.filterNot { hideOwned && resourceState.flags(it.url).owned }
         val diagnostics = LocalCatalogDiagnostics.current
+        if (page.stale && allCards.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(page.error ?: "网页数据暂未更新，显示上次结果", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
+        }
         LaunchedEffect(page.url, page.loading, allCards.size, cards.size, hideOwned) {
             if (!page.loading && page.snapshot?.url == page.url) {
                 diagnostics?.event("list_display", "website" to allCards.size, "visible" to cards.size,
@@ -99,7 +106,7 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         } else remember(gridKey) { LazyGridState() }
         if (keys.isNotEmpty()) RememberGridPosition(gridKey, gridState, positions, keys)
         if (cards.isNotEmpty()) VisibleResourceScan(preview, page.url, gridState, cards, userAgent,
-            scanActive && !page.loading && !page.rendererGone && page.snapshot?.url == page.url)
+            scanActive && !page.loading && !page.stale && !page.rendererGone && page.snapshot?.url == page.url)
         if (allCards.isEmpty() && entityEntries.isNotEmpty()) {
             NativeDirectoryGrid(
                 entries = entityEntries,
@@ -115,8 +122,10 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
             CatalogEmptyState(page.loading, page.error, if (allCards.isNotEmpty()) "当前资源均已隐藏" else page.pageStatus, Modifier.weight(1f), onRetry)
             PageNavigation(pageControls, page.snapshot?.listing?.nextUrl, page.loading,
                 { url -> if (valid(url)) onOpen(url) })
-        } else LazyVerticalGrid(columns = GridCells.Fixed(coverColumns),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+        } else PullToRefreshBox(isRefreshing = page.loading, onRefresh = onRetry,
+            modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyVerticalGrid(columns = GridCells.Fixed(coverColumns),
+            modifier = Modifier.fillMaxSize(),
             state = gridState,
             contentPadding = PaddingValues(CatalogStyle.gridPadding),
             horizontalArrangement = Arrangement.spacedBy(CatalogStyle.gridGap),
@@ -133,6 +142,7 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
                         modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("返回顶部") }
                 }
             }
+        }
         }
         }
     }

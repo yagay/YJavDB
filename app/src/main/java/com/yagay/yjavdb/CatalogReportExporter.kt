@@ -57,6 +57,7 @@ internal class CatalogReportExporter(private val activity: ComponentActivity,
                 report.put("loading", initial.loading)
                 report.put("rendererGone", initial.rendererGone)
                 report.put("hasError", initial.error != null)
+                report.put("retainedSnapshot", initial.stale)
                 report.put("recognizedTabs", initial.snapshot?.home?.tabs?.size ?: 0)
                 report.put("recognizedFilters", initial.snapshot?.filters?.groups?.size ?: 0)
                 report.put("sessionEvents", diagnostics.export())

@@ -58,7 +58,11 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"))
     }
     fun observe(snapshot: PageSnapshot) = work("observe") {
-        if (snapshot.blocked || snapshot.kind != PageKind.DETAIL) return@work
+        if (snapshot.blocked) return@work
+        if (snapshot.kind != PageKind.DETAIL) {
+            recordListEvidence(snapshot.listing?.observedResources.orEmpty())
+            return@work
+        }
         val key = workKey(snapshot.url) ?: return@work
         snapshot.details?.let {
             store.rememberMetadata(MovieCard(it.url,it.title,it.code,it.cover))
@@ -68,6 +72,25 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         if (rows.isNotEmpty()) {
             recordObservation(key, rows)
         }
+    }
+    private fun recordListEvidence(values: Map<String,List<Magnet>>) {
+        if (values.isEmpty()) return
+        val next = mutable.value.works.toMutableMap()
+        val changed = linkedMapOf<String,WorkEvidence>()
+        for ((url,rows) in values) {
+            val key = workKey(url) ?: continue
+            val evidence = WorkEvidence.from(rows)
+            if (evidence.hashes.isEmpty()) continue
+            val old = next[key] ?: WorkEvidence()
+            val merged = old.merge(evidence)
+            if (old == merged) continue
+            next[key] = merged
+            changed[key] = merged
+        }
+        if (changed.isEmpty()) return
+        store.writeEvidenceBatch(changed)
+        mutable.value = mutable.value.copy(works = next.toMap())
+        diagnostics.event("list_index_batch","items" to changed.size,"ltx" to changed.values.sumOf { it.ltx.size })
     }
     suspend fun observePreview(url: String, rows: List<Magnet>): Boolean = withContext(Dispatchers.IO) {
         val key = workKey(url) ?: return@withContext false

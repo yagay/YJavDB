@@ -45,7 +45,7 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                     if (!failed) { diagnostics?.event("image_failed"); onFailure() }
                     failed = true
                 },
-                onSuccess = { state -> failed = false; diagnostics?.event("image_loaded", "source" to state.result.dataSource.ordinal) })
+                onSuccess = { state -> failed = false; diagnostics?.changed("image_loaded", url, "source" to state.result.dataSource.ordinal) })
         }
         if (request == null || failed) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -57,7 +57,7 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
         if (workUrl != null) {
             val flags = LocalResourceState.current.flags(workUrl)
             LaunchedEffect(workUrl, flags) {
-                if (flags.ltx || flags.owned) diagnostics?.event("cover_badge_visible",
+                if (flags.ltx || flags.owned) diagnostics?.changed("cover_badge_visible", workUrl,
                     "ltx" to flags.ltx.asLog(), "owned" to flags.owned.asLog())
             }
             ResourceBadges(flags, Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset))

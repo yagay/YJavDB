@@ -17,11 +17,15 @@ internal class CatalogDiagnostics(private val context: Context? = null) {
     val enabled = enabledState.asStateFlow()
     private val events = ArrayDeque<JSONObject>()
     private val counts = linkedMapOf<String, Int>()
+    private val seen = object : LinkedHashMap<String, List<Pair<String, Number>>>(128,0.75f,true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,List<Pair<String,Number>>>?) = size > 2048
+    }
     private val directory = context?.let { File(it.filesDir, "diagnostics") }
     private val sequence = java.util.concurrent.atomic.AtomicLong()
     private val session = java.util.UUID.randomUUID().toString()
     @Synchronized fun setEnabled(value: Boolean) {
         enabledState.value = value
+        seen.clear()
         prefs?.edit()?.putBoolean("enabled", value)?.apply()
     }
     @Synchronized fun event(name: String, vararg numbers: Pair<String, Number>) {
@@ -48,6 +52,13 @@ internal class CatalogDiagnostics(private val context: Context? = null) {
             }
         }
     }
+    /** Key remains in memory only; neither raw identity nor hash is exported. */
+    @Synchronized fun changed(name: String, key: String, vararg numbers: Pair<String, Number>) {
+        if (!enabledState.value) return
+        val id = name + ":" + key
+        val signature = numbers.toList()
+        if (seen.put(id,signature) != signature) event(name,*numbers)
+    }
     @Synchronized fun export(): JSONArray = JSONArray(events.toList())
     @Synchronized fun summary(): JSONObject = JSONObject(counts.toMap())
     /** Called on IO. FIFO barrier includes all queued events before export. */
@@ -69,6 +80,7 @@ internal class CatalogDiagnostics(private val context: Context? = null) {
     @Synchronized fun clear() {
         events.clear()
         counts.clear()
+        seen.clear()
         directory?.let { dir -> writer.execute {
             runCatching { File(dir,"current.jsonl").delete(); File(dir,"previous.jsonl").delete() }
         } }

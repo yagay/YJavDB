@@ -39,4 +39,11 @@ class ResourceHtmlReaderTest {
         assertEquals(60_000L,ResourceHttpReader.retryAfter("Thu, 1 Jan 1970 00:01:00 GMT",0))
         assertEquals(0L,ResourceHttpReader.retryAfter("bad",0))
     }
+    @Test fun duplicateRowsRetainExplicitPositiveMetadata() {
+        val uri = "magnet:?xt=urn:btih:$hash"
+        val rows = listOf(Magnet(uri,"ordinary lengthy description","1 GB"),Magnet(uri,"LTX",""))
+        val merged = MagnetTools.deduplicate(rows).single()
+        assertTrue(LtxMetadata.qualified(merged))
+        assertEquals("1 GB",merged.size)
+    }
 }

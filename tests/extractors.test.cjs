@@ -655,3 +655,18 @@ assert.equal(run('detect_account_session.js',accountFixture({password:true}),'ht
 assert.equal(run('detect_account_session.js',accountFixture({login:true}),'https://javdb.com/'),'signed_out');
 assert.equal(run('detect_account_session.js',accountFixture(),'https://javdb.com/'),'unknown');
 console.log('PASS: session detection distinguishes authenticated, signed-out and unknown');
+
+// Already present, per-card metadata is attached only to its own item.
+const directResource = {getAttribute:k=>k==='data-magnet'?uri:k==='data-filename'?'LTX':null,
+  innerText:'copy',parentElement:null};
+const withEvidence = {...anchorCard,querySelectorAll:sel=>sel==='a[href]'?[]:[directResource]};
+const explicitListing = run('extract_cards.js',{querySelectorAll:()=>[withEvidence],querySelector:()=>null,title:'Fixture'},'https://javdb.com/');
+assert.equal(explicitListing.items[0].resources.length,1);
+assert.equal(explicitListing.items[0].resources[0].label,'LTX');
+const foreignOwner = {getAttribute:k=>k==='href'?'/v/other':null};
+const ambiguousCard = {...anchorCard,querySelectorAll:sel=>sel==='a[href]'?[foreignOwner]:[directResource]};
+const ambiguousListing = run('extract_cards.js',{querySelectorAll:()=>[ambiguousCard],querySelector:()=>null,title:'Fixture'},'https://javdb.com/');
+assert.equal(ambiguousListing.items[0].resources.length,0);
+const duplicateLabels = run('extract_magnets.js',{querySelectorAll:()=>[elem({href:uri},'ordinary'),elem({href:uri},'LTX')]});
+assert.equal(duplicateLabels[0].label,'LTX');
+console.log('PASS: direct item evidence and duplicate metadata identity isolation');

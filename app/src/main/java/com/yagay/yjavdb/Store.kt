@@ -75,6 +75,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 3)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+    internal fun writeEvidenceBatch(values: Map<String,WorkEvidence>) {
+        if (values.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            values.forEach { (key,evidence) -> writeEvidence(key,evidence) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
     fun rememberMetadata(card: MovieCard) {
         val key = workKey(card.url) ?: return
         if (card.cover.isBlank() && card.code.isBlank()) return

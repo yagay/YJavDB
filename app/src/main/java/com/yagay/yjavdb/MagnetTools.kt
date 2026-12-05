@@ -34,7 +34,11 @@ object MagnetTools {
     fun deduplicate(input: List<Magnet>): List<Magnet> = input
         .filter { hash(it.uri) != null }
         .groupBy { hash(it.uri)!! }
-        .values.map { entries -> entries.maxByOrNull { it.label.length + if (it.size.isNotBlank()) 100 else 0 }!! }
+        .values.map { entries ->
+            val preferred = entries.maxWithOrNull(compareBy<Magnet> { LtxMetadata.qualified(it) }
+                .thenBy { it.label.length + if (it.size.isNotBlank()) 100 else 0 })!!
+            preferred.copy(size = preferred.size.ifBlank { entries.firstOrNull { it.size.isNotBlank() }?.size.orEmpty() })
+        }
 
     fun filter(items: List<Magnet>, text: String, subtitlesOnly: Boolean, minMb: Int, maxMb: Int, unknownSize: Boolean): List<Magnet> = items.filter { item ->
         val bytes = sizeBytes(item.size)

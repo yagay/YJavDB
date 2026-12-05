@@ -114,7 +114,12 @@ internal class PageParserEngine(context: Context, private val diagnostics: Catal
             "scanned" to cardMeta.optInt("scanned"),
             "results" to (cardMeta.optJSONArray("items")?.length() ?: 0))
         val listing = parse("cards", MovieListing::parse)?.takeIf { it.url == url }?.let {
-            it.copy(cards = it.cards.filter { card -> valid(card.url) },
+            val cards = it.cards.filter { card -> valid(card.url) }
+            val keys = cards.map { card -> card.url }.toHashSet()
+            val evidence = it.observedResources.filterKeys { key -> key in keys }
+            if (evidence.isNotEmpty()) diagnostics?.event("list_resource_evidence",
+                "items" to evidence.size,"rows" to evidence.values.sumOf { rows -> rows.size })
+            it.copy(cards = cards, observedResources = evidence,
                 nextUrl = it.nextUrl.takeIf(::valid).orEmpty())
         }
         val filters = parse("filters", SiteFilters::parse)?.takeIf { it.url == url }?.let {

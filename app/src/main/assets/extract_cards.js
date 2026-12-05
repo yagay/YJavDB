@@ -114,9 +114,30 @@
       .replace(/\s+/g, ' ').trim();
     const code = (card.querySelector('.video-title strong, .uid')?.textContent ||
       title.match(/\b[A-Z]{2,8}[- ]?\d{2,7}\b/i)?.[0] || '').trim();
+    // Only read explicit metadata already present inside one unambiguous
+    // catalogue card. Never infer resources from its title or another card.
+    const resourceAttributes = ['href','data-magnet','data-magnet-url','data-clipboard-text'];
+    const localLinks = Array.from(card.querySelectorAll?.('a[href]') || []);
+    const owners = new Set([url]);
+    localLinks.forEach(link => {
+      const candidate = sameSite(link.getAttribute('href'));
+      if (candidate && /\/(?:v|videos|video)\//i.test(candidate)) owners.add(candidate);
+    });
+    const resources = [];
+    if (owners.size === 1) {
+      Array.from(card.querySelectorAll?.('[href], [data-magnet], [data-magnet-url], [data-clipboard-text]') || []).forEach(node => {
+        if (resources.length >= 30 || hidden(node)) return;
+        const uri = resourceAttributes.map(k => String(node.getAttribute(k) || '').trim())
+          .find(v => /^magnet:\?/i.test(v) && /[?&]xt=urn:btih:/i.test(v));
+        if (!uri || uri.length > 16384) return;
+        const label = String(node.getAttribute('data-filename') || node.getAttribute('data-torrent-name') ||
+          node.getAttribute('title') || node.innerText || node.textContent || '').trim().slice(0,240);
+        resources.push({uri,label});
+      });
+    }
     group.cards.push({
       url, title: title.slice(0, 220), code: code.slice(0, 32),
-      cover: pickImage(card)
+      cover: pickImage(card), resources
     });
   });
   const here = new URL(location.href);

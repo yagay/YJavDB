@@ -95,4 +95,26 @@ class CatalogPolicyTest {
         assertFalse(verifyFilter(first,first,target).destinationMatches)
         assertFalse(verifyFilter(first,first,source).resultsChanged)
     }
+    @Test fun transientFailureKeepsOnlyTheSameRoute() {
+        val model = CatalogPageModel()
+        val url = "https://javdb.com/"
+        val original = PageSnapshot(url,PageKind.HOME,listing=MovieListing(url,"list",listOf(MovieCard("https://javdb.com/v/a","a","","")),""))
+        model.start(url,false)
+        model.finish(url,false,false)
+        model.accept(original)
+        model.start(url,false)
+        model.fail(url,"temporary",retainSnapshot=true)
+        assertTrue(model.state.value.stale)
+        assertEquals(original,model.state.value.snapshot)
+        model.start(url+"?page=2",false)
+        model.fail(url+"?page=2","temporary",retainSnapshot=true)
+        assertNull(model.state.value.snapshot)
+    }
+    @Test fun mirrorReportsWhyMatchingFailed() {
+        val now = 100000000L
+        val mirror = Y115Snapshot("v",mapOf("a" to mapOf("saved" to now)),now,true)
+        assertEquals(Y115Snapshot.Match.MISSING,mirror.match("b",now))
+        assertEquals(Y115Snapshot.Match.OUT_OF_SCOPE,mirror.copy(allowedLocations=setOf("temp")).match("a",now))
+        assertEquals(Y115Snapshot.Match.OWNED,mirror.match("a",now))
+    }
 }

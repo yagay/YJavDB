@@ -5,9 +5,16 @@ import android.net.Uri
 
 internal data class Y115Snapshot(val version: String = "", val entries: Map<String, Map<String, Long>> = emptyMap(),
     val syncedAt: Long = 0L, val live: Boolean = false, val message: String = "尚未同步", val allowedLocations: Set<String> = setOf("saved","played","temp")) {
-    fun owns(hash: String, now: Long = System.currentTimeMillis()): Boolean =
-        live && now - syncedAt in 0..Y115Mirror.MAX_AGE &&
-            entries[hash]?.any { (location, at) -> location in allowedLocations && now - at in 0..Y115Mirror.MAX_AGE } == true
+    internal enum class Match { OWNED, NOT_LIVE, SNAPSHOT_EXPIRED, MISSING, OUT_OF_SCOPE, OBSERVATION_EXPIRED }
+    fun match(hash: String, now: Long = System.currentTimeMillis()): Match {
+        if (!live) return Match.NOT_LIVE
+        if (now - syncedAt !in 0..Y115Mirror.MAX_AGE) return Match.SNAPSHOT_EXPIRED
+        val values = entries[hash] ?: return Match.MISSING
+        val scoped = values.filterKeys { it in allowedLocations }
+        if (scoped.isEmpty()) return Match.OUT_OF_SCOPE
+        return if (scoped.values.any { now-it in 0..Y115Mirror.MAX_AGE }) Match.OWNED else Match.OBSERVATION_EXPIRED
+    }
+    fun owns(hash: String, now: Long = System.currentTimeMillis()): Boolean = match(hash,now) == Match.OWNED
 }
 internal class Y115Mirror(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val app = context.applicationContext

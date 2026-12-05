@@ -16,6 +16,7 @@ internal class CatalogWebController(
 ) {
     private val parser = PageParserEngine(context, diagnostics)
     private var generation = 0L
+    private var activeTarget: String? = null
     private var parseJob: Job? = null
     private var hydration: Job? = null
     private var destroyed = false
@@ -65,6 +66,7 @@ internal class CatalogWebController(
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (destroyed || view == null || url == null || !valid(url) || view.url != url) return
                 if (failed || login()) return
+                activeTarget = null
                 model.finish(url, view.canGoBack(), view.canGoForward())
                 diagnostics.event("page_loaded", "ms" to (android.os.SystemClock.elapsedRealtime() - startedAt))
                 val expected = generation
@@ -84,20 +86,25 @@ internal class CatalogWebController(
                 return true
             }
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?) {
-                if (request?.isForMainFrame == true) { diagnostics.event("web_http_error", "code" to (response?.statusCode ?: 0)); fail(request.url.toString(), "网页 HTTP ${response?.statusCode ?: 0}") }
+                if (request?.isForMainFrame == true) {
+                    val code = response?.statusCode ?: 0
+                    diagnostics.event("web_http_error", "code" to code)
+                    fail(request.url.toString(), "网页 HTTP $code", retainSnapshot = code in 500..599 && code != 503)
+                }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                if (request?.isForMainFrame == true) { diagnostics.event("web_network_error", "code" to (error?.errorCode ?: 0)); fail(request.url.toString(), "网页加载失败（${error?.errorCode ?: 0}），请重试") }
+                if (request?.isForMainFrame == true) { diagnostics.event("web_network_error", "code" to (error?.errorCode ?: 0)); fail(request.url.toString(), "网页加载失败（${error?.errorCode ?: 0}），请重试", retainSnapshot = error?.errorCode in listOf(WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_IO)) }
             }
         }
     }
     private fun userAgent(): String = catalogUserAgent(ctx, mobile())
     private fun invalidate() { generation++; parseJob?.cancel(); hydration?.cancel(); parseJob = null }
-    private fun fail(url: String, message: String) {
+    private fun fail(url: String, message: String, retainSnapshot: Boolean = false) {
         if (model.state.value.url != url) return
         failed = true
+        activeTarget = null
         invalidate()
-        model.fail(url, message)
+        model.fail(url, message, retainSnapshot = retainSnapshot)
         diagnostics.event("page_failed")
         if (pendingFilter != null) { diagnostics.event("filter_load_failed"); pendingFilter = null }
     }
@@ -109,6 +116,12 @@ internal class CatalogWebController(
             pendingFilter = null
         }
         if (rendererLost) { onRendererRetry(); return }
+        val current = model.state.value
+        if (current.loading && current.url == url && activeTarget == url) {
+            diagnostics.event("navigation_duplicate")
+            return
+        }
+        activeTarget = url
         invalidate(); failed = false; model.start(url, mobile())
         webView.loadUrl(url)
     }
@@ -116,8 +129,11 @@ internal class CatalogWebController(
         diagnostics.event("web_reload")
         if (destroyed) return
         if (rendererLost) { onRendererRetry(); return }
-        invalidate(); failed = false; model.start(currentRoute(), mobile())
-        webView.reload()
+        val target = currentRoute()
+        activeTarget = target
+        invalidate(); failed = false; model.start(target, mobile())
+        // A failed forward request may leave WebView.url at the old page.
+        if (webView.url == target) webView.reload() else webView.loadUrl(target)
     }
     fun switchMode() {
         diagnostics.event("web_mode_change", "mobile" to mobile().asLog())
@@ -125,7 +141,7 @@ internal class CatalogWebController(
         if (!rendererLost) webView.settings.userAgentString = userAgent()
         reload()
     }
-    fun pauseParsing() { invalidate() }
+    fun pauseParsing() { activeTarget = null; invalidate() }
     fun poll() { if (isHomeList(model.state.value.url)) parse(false) }
     private fun hydrate() {
         hydration?.cancel()
@@ -149,7 +165,7 @@ internal class CatalogWebController(
                     if (expected == generation && !failed && acceptedGeneration != expected) {
                         diagnostics.event("parse_exhausted")
                         if (pendingFilter != null) { diagnostics.event("filter_parse_failed"); pendingFilter = null }
-                        model.fail(currentRoute(), "网页解析失败，请重试或打开网页模式")
+                        model.fail(currentRoute(), "网页解析失败，请重试或打开网页模式", retainSnapshot = true)
                     }
                 }
             }
@@ -178,7 +194,7 @@ internal class CatalogWebController(
                 return@launch
             }
             if (destroyed || failed || login() || expected != generation || webView.url != url) return@launch
-            acceptedGeneration = expected
+            if (snapshot.usable() || snapshot.blocked || (snapshot.failedExtractors == 0 && snapshot.listing != null)) acceptedGeneration = expected
             model.accept(snapshot)
             pendingFilter?.let { request ->
                 if (!snapshot.blocked && snapshot.usable()) {
