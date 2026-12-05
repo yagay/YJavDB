@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -101,6 +102,11 @@ class CatalogActivity : ComponentActivity() {
         val directoryJs = assets.open("extract_directory.js").bufferedReader().use { it.readText() }
         val directory = mutableStateOf<SiteDirectory?>(null)
         val siteFilters = mutableStateOf<SiteFilters?>(null)
+        val filterCache = PageCache<SiteFilters>()
+        val paginationJs = assets.open("extract_pagination.js").bufferedReader().use { it.readText() }
+        val pagination = mutableStateOf<SitePagination?>(null)
+        var failedMainFrame = false
+        var parseSequence = 0
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val navigation = mutableStateOf<SiteNavigation?>(runCatching {
             navPrefs.getString("sections_v2", null)?.let { SiteNavigation.parse(it) }
@@ -124,10 +130,11 @@ class CatalogActivity : ComponentActivity() {
         lateinit var browser: WebView
         fun parsePage() {
             val url = browser.url ?: return
-            if (!valid(url) || loginMode.value) return
+            if (!valid(url) || loginMode.value || failedMainFrame || isDestroyed || isFinishing) return
             val request = generation
+            val sequence = ++parseSequence
             browser.evaluateJavascript(statusJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { status ->
                             pageStatus.value = when {
@@ -150,21 +157,23 @@ class CatalogActivity : ComponentActivity() {
             store.history(url, browser.title ?: url)
             visits.value = store.pages("history")
             browser.evaluateJavascript(filtersJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SiteFilters.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             val parsed = it.copy(groups = it.groups.map { group ->
                                 group.copy(links = group.links.filter { link -> valid(link.url) })
                             }.filter { group -> group.links.isNotEmpty() })
-                            if (parsed.groups.isNotEmpty() || siteFilters.value?.url != url)
+                            if (parsed.groups.isNotEmpty() || siteFilters.value?.url != url) {
                                 siteFilters.value = parsed
+                                if (parsed.groups.isNotEmpty()) filterCache.put(url, parsed)
+                            }
                             android.util.Log.d("YJavDB", "Category groups=${parsed.groups.size}, options=${parsed.groups.sumOf { it.links.size }}, depth=${parsed.groups.maxOfOrNull { it.path.size } ?: 0}")
                         }
                     }
                 }
             }
             browser.evaluateJavascript(navJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SiteNavigation.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             val fresh = it.copy(links = it.links.filter { link -> valid(link.url) },
@@ -177,8 +186,18 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
             }
+            browser.evaluateJavascript(paginationJs) { value ->
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
+                    decode(value)?.let { raw ->
+                        runCatching { SitePagination.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let { page ->
+                            pagination.value = page.copy(previous = page.previous.takeIf(::valid).orEmpty(),
+                                next = page.next.takeIf(::valid).orEmpty(), pages = page.pages.filter { valid(it.url) })
+                        }
+                    }
+                }
+            }
             browser.evaluateJavascript(directoryJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { SiteDirectory.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             directory.value = it.copy(items = it.items.filter { item -> valid(item.url) })
@@ -187,7 +206,7 @@ class CatalogActivity : ComponentActivity() {
                 }
             }
             browser.evaluateJavascript(cardsJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { MovieListing.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             movieList.value = it
@@ -197,7 +216,7 @@ class CatalogActivity : ComponentActivity() {
                 }
             }
             browser.evaluateJavascript(detailsJs) { value ->
-                if (request != generation || browser.url != url) return@evaluateJavascript
+                if (request != generation || sequence != parseSequence || failedMainFrame || browser.url != url) return@evaluateJavascript
                 val raw = decode(value)
                 val parsed = raw?.let { runCatching { MovieDetails.parse(it) }.getOrNull() }
                 if (parsed != null && sameMoviePage(parsed.url, url)) {
@@ -211,7 +230,7 @@ class CatalogActivity : ComponentActivity() {
                 }
             }
             browser.evaluateJavascript(extrasJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching { DetailExtras.parse(raw) }.getOrNull()?.takeIf { it.url == url }?.let {
                             extras.value = it
@@ -220,7 +239,7 @@ class CatalogActivity : ComponentActivity() {
                 }
             }
             browser.evaluateJavascript(magnetsJs) { value ->
-                if (request == generation && browser.url == url) {
+                if (request == generation && sequence == parseSequence && !failedMainFrame && browser.url == url) {
                     decode(value)?.let { raw ->
                         runCatching {
                             val array = JSONArray(raw)
@@ -255,11 +274,13 @@ class CatalogActivity : ComponentActivity() {
                 }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     generation++
+                    failedMainFrame = false
+                    pagination.value = null
                     loading.value = true
                     detailStatus.value = "正在读取桌面版 JavDB 网页..."
                     pageStatus.value = "正在读取桌面网站..."
                     movieList.value = null
-                    siteFilters.value = null
+                    siteFilters.value = url?.let { filterCache[it] }
                     scanInfo.value = ""
                     extras.value = null
                     directory.value = null
@@ -267,8 +288,10 @@ class CatalogActivity : ComponentActivity() {
                     magnetList.value = emptyList()
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    if (url == null || view?.url != url) return
                     loading.value = false
-                    currentUrl.value = url ?: SITE
+                    currentUrl.value = url
+                    if (failedMainFrame) return
                     if (loginMode.value) return
                     detailStatus.value = "网页加载完成，正在解析桌面详情..."
                     parsePage()
@@ -285,6 +308,8 @@ class CatalogActivity : ComponentActivity() {
                 override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?,
                     errorResponse: WebResourceResponse?) {
                     if (request?.isForMainFrame == true) {
+                        failedMainFrame = true
+                        loading.value = false
                         detailStatus.value = "网页 HTTP ${errorResponse?.statusCode ?: 0}，资料未加载；请在网页模式检查"
                         pageStatus.value = detailStatus.value
                     }
@@ -292,6 +317,8 @@ class CatalogActivity : ComponentActivity() {
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?,
                     error: WebResourceError?) {
                     if (request?.isForMainFrame == true) {
+                        failedMainFrame = true
+                        loading.value = false
                         detailStatus.value = "网页加载失败：${error?.description ?: "网络错误"}"
                         pageStatus.value = detailStatus.value
                     }
@@ -316,6 +343,7 @@ class CatalogActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
                 var tab by remember { mutableStateOf(PageTab.HOME) }
+                val gridStates = remember { PageCache<LazyGridState>() }
                 var showSiteMenu by remember { mutableStateOf(false) }
                 var showMoreActions by remember { mutableStateOf(false) }
                 var showDirectory by remember { mutableStateOf(true) }
@@ -342,7 +370,7 @@ class CatalogActivity : ComponentActivity() {
                     openSite(url)
                 }
                 fun openFilter(url: String) {
-                    if (!valid(url)) return
+                    if (!valid(url) || loading.value || siteFilters.value?.url != currentUrl.value) return
                     val target = Uri.parse(url)
                     val source = Uri.parse(currentUrl.value)
                     // Filter chips on the tag page must stay within /tags.
@@ -418,9 +446,8 @@ class CatalogActivity : ComponentActivity() {
                     } else if (tab == PageTab.LIST && !showDirectory) {
                         // Only tag-result pages return to the tag chooser.
                         // Actor/series/search results should follow WebView history.
-                        if (Uri.parse(currentUrl.value).path?.startsWith("/tags") == true) {
+                        if (Uri.parse(currentUrl.value).path?.trimEnd('/') == "/tags") {
                             showDirectory = true
-                            openSite(SITE + "tags")
                         } else if (browser.canGoBack()) {
                             browser.goBack()
                         } else {
@@ -709,17 +736,37 @@ class CatalogActivity : ComponentActivity() {
                                         ?.cards.orEmpty().filter { valid(it.url) }
                                     val entityEntries = directory.value?.takeIf { it.url == currentUrl.value }
                                         ?.items.orEmpty()
+                                    val pageControls = pagination.value?.takeIf { it.url == currentUrl.value }
+                                    if (pageControls != null && (pageControls.previous.isNotEmpty() ||
+                                        pageControls.next.isNotEmpty() || pageControls.pages.isNotEmpty())) {
+                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(onClick = { openSite(pageControls.previous) },
+                                                enabled = !loading.value && pageControls.previous.isNotEmpty()) { Text("上一页") }
+                                            pageControls.pages.forEach { page ->
+                                                TextButton(onClick = { openSite(page.url) }, enabled = !loading.value) { Text(page.title) }
+                                            }
+                                            TextButton(onClick = { openSite(pageControls.next) },
+                                                enabled = !loading.value && pageControls.next.isNotEmpty()) { Text("下一页") }
+                                        }
+                                    }
+                                    val gridKey = currentUrl.value + if (cards.isEmpty()) "#directory" else "#list"
+                                    val gridState = remember(gridKey) {
+                                        gridStates[gridKey] ?: LazyGridState().also { gridStates.put(gridKey, it) }
+                                    }
                                     if (cards.isEmpty() && entityEntries.isNotEmpty()) {
                                         NativeDirectoryGrid(
                                             entries = entityEntries,
                                             currentUrl = currentUrl.value,
                                             userAgent = browser.settings.userAgentString,
                                             onOpen = { openCategory(it) },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            state = gridState
                                         )
                                     } else if (cards.isEmpty()) Text(pageStatus.value,
                                         modifier = Modifier.padding(16.dp))
                                     else LazyVerticalGrid(columns = GridCells.Fixed(3),
+                                        state = gridState,
                                         contentPadding = PaddingValues(8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -728,8 +775,8 @@ class CatalogActivity : ComponentActivity() {
                                         }
                                         item {
                                             OutlinedButton(
-                                                enabled = valid(movieList.value?.nextUrl.orEmpty()),
-                                                onClick = { movieList.value?.nextUrl?.let(::openSite) }
+                                                enabled = !loading.value && valid((pageControls?.next ?: movieList.value?.nextUrl).orEmpty()),
+                                                onClick = { (pageControls?.next ?: movieList.value?.nextUrl)?.let(::openSite) }
                                             ) { Text("下一页") }
                                         }
                                     }
@@ -787,6 +834,7 @@ class CatalogActivity : ComponentActivity() {
                                         ListItem(headlineContent = { Text("清除分类缓存") },
                                             modifier = Modifier.clickable {
                                                 navigation.value = null
+                                                filterCache.clear()
                                                 navPrefs.edit().remove("sections_v1").remove("sections_v2").apply()
                                                 browser.reload()
                                             })

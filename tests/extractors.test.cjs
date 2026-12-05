@@ -405,3 +405,15 @@ const nestedMenu = run('extract_navigation.js',{
 }, 'https://javdb.com/');
 assert.deepEqual(nestedMenu.links[0].path,['Parent','Child']);
 console.log('PASS: nested navigation retains parent path');
+
+const paginationNode=(href,title)=>({textContent:title,hasAttribute:()=>false,getAttribute:k=>k==='href'?href:null});
+const pager=run('extract_pagination.js',{
+ querySelector:s=>s.includes('rel="next"')?paginationNode('/catalog?page=3','Next'):paginationNode('/catalog?page=1','Prev'),
+ querySelectorAll:()=>[paginationNode('/catalog?page=1','1'),paginationNode('/catalog?page=3','3'),paginationNode('https://example.com/catalog?page=4','4')]
+},'https://javdb.com/catalog?page=2');
+assert.equal(pager.pages.length,2);
+assert.equal(pager.next,'https://javdb.com/catalog?page=3');
+assert.equal(pager.previous,'https://javdb.com/catalog?page=1');
+assert.equal(sortGroup.links[0].kind,'SORT');
+assert.equal(actualTags.groups[0].links[0].kind,'MULTIPLE');
+console.log('PASS: typed controls and explicit pagination');

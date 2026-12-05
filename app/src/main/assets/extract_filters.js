@@ -48,20 +48,20 @@
     node.getAttribute?.('aria-selected') === 'true' ||
     node.closest?.('.is-active, .selected, .active')
   );
-  const add = (title, list, path = [clean(title) || '筛选']) => {
+  const add = (title, list, path = [clean(title) || '筛选'], kind = 'LINK', field = '') => {
     const links = [], seen = new Set();
     list.forEach(item => {
       const url = allowed(item.url);
       const name = clean(item.title);
       if (!url || !name || seen.has(url) || !isFilterTarget(url)) return;
       seen.add(url);
-      links.push({title:name, url, selected:!!item.selected});
+      links.push({title:name, url, selected:!!item.selected, kind, id:JSON.stringify([path,field,item.value ?? name])});
     });
     if (!links.length) return;
     const signature = JSON.stringify([path, links.map(item => item.url).sort()]);
     if (signatures.has(signature)) return;
     signatures.add(signature);
-    const group = {title:clean(title) || '筛选', path, links};
+    const group = {title:clean(title) || '筛选', path, kind, links};
     groups.push(group);
     if (inForm) formGroups.push(group);
   };
@@ -128,7 +128,7 @@
           else url.searchParams.delete(select.name);
           return {
             title: option.textContent,
-            url: url.href,
+            url: url.href, value:option.value,
             selected: option.selected
           };
         });
@@ -144,7 +144,7 @@
         if (list.length > 1) grouped.forEach((entries, label) => {
           const path = ancestorPath(select, title);
           if (label) path.push(label);
-          add(label || title, entries, path);
+          add(label || title, entries, path, /sort|order|排序/i.test(select.name+' '+title) ? 'SORT' : 'SINGLE', select.name);
         });
       } else if (field.type === 'checkbox') {
         const boxes = fields.filter(candidate => !candidate.disabled && candidate.type === 'checkbox' && candidate.name === field.name);
@@ -155,8 +155,8 @@
           boxes.filter(other => other === box ? !box.checked : other.checked)
             .forEach(other => url.searchParams.append(other.name, other.value || 'on'));
           return {title:box.closest?.('label')?.textContent || box.labels?.[0]?.textContent || box.value,
-            url:url.href, selected:box.checked};
-        }));
+            url:url.href, value:box.value, selected:box.checked};
+        }), ancestorPath(field, field.name), 'MULTIPLE', field.name);
       } else if (field.type === 'radio') {
         const radios = fields.filter(candidate => !candidate.disabled && candidate.type === 'radio' && candidate.name === field.name);
         if (radios[0] !== field) return;
@@ -166,9 +166,9 @@
           return {
             title: radio.closest('label')?.textContent || radio.labels?.[0]?.textContent || radio.value,
             url: url.href,
-            selected: radio.checked
+            selected: radio.checked, value:radio.value
           };
-        }));
+        }), ancestorPath(field, field.name), /sort|order|排序/i.test(field.name) ? 'SORT' : 'SINGLE', field.name);
       }
     });
   });
@@ -199,7 +199,7 @@
         const key = JSON.stringify([label, targetUrl]);
         if (seen.has(key)) return;
         seen.add(key);
-        options.push({title:label, url:targetUrl, selected});
+        options.push({title:label, url:targetUrl, selected, kind:'MULTIPLE', id:JSON.stringify([group.getAttribute('data-cid'),label])});
       };
       // Use the site's own URLs for toggling; do not infer category numbers.
       const nodes = new Set();

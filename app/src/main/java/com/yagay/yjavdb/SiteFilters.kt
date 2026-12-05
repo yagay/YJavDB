@@ -2,7 +2,9 @@ package com.yagay.yjavdb
 
 import org.json.JSONObject
 
-data class FilterLink(val title: String, val url: String, val selected: Boolean)
+enum class ControlKind { LINK, SINGLE, MULTIPLE, SORT }
+data class FilterLink(val title: String, val url: String, val selected: Boolean,
+    val kind: ControlKind = ControlKind.LINK, val id: String = title)
 data class FilterGroup(val title: String, val links: List<FilterLink>, val path: List<String> = listOf(title))
 data class SiteFilters(val url: String, val groups: List<FilterGroup>) {
     companion object {
@@ -19,7 +21,9 @@ data class SiteFilters(val url: String, val groups: List<FilterGroup>) {
                             val title = item.optString("title")
                             val url = item.optString("url")
                             if (title.isNotBlank() && url.isNotBlank()) {
-                                add(FilterLink(title, url, item.optBoolean("selected")))
+                                add(FilterLink(title, url, item.optBoolean("selected"),
+                                    runCatching { ControlKind.valueOf(item.optString("kind", group.optString("kind", "LINK")).uppercase()) }.getOrDefault(ControlKind.LINK),
+                                    item.optString("id", title)))
                             }
                         }
                     }.distinctBy { it.title to it.url }

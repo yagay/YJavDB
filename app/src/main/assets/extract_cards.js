@@ -50,14 +50,14 @@
       cover: pickImage(card)
     });
   });
-  const next = document.querySelector('a[rel="next"], .pagination .next a[href], .pagination-next[href], .pagination-list a[aria-label="Next"], .pagination-list li:last-child a[href]');
+  const next = document.querySelector('a[rel="next"], .pagination .next a[href], .pagination-next[href], .pagination-list a[aria-label="Next"]');
   const isMoviePage = /\/(?:v|videos|video)\//i.test(location.pathname || '');
   const blocked = /(?:captcha|cloudflare|verify|just a moment|驗證|验证|存取被拒|access denied)/i.test(
     String(document.title || '') + ' ' + String(document.body?.innerText || '').slice(0, 300)
   );
   return JSON.stringify({
     url: location.href, title: document.title.slice(0, 200),
-    items: items.slice(0, 80), nextUrl: next ? sameSite(next.getAttribute('href')) : '',
+    items, nextUrl: next ? sameSite(next.getAttribute('href')) : '',
     scanned: cards.length, missingCovers: items.filter(it => !it.cover).length,
     blocked, isMoviePage
   });

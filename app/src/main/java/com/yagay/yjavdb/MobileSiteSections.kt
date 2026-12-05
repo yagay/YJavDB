@@ -179,7 +179,7 @@ private fun filterTree(groups: List<FilterGroup>, query: String): FilterTreeNode
         if (visible.isNotEmpty()) {
             var node = root
             path.forEach { title -> node = node.children.getOrPut(title) { FilterTreeNode(title) } }
-            visible.forEach { option -> node.links[option.title to option.url] = option }
+            visible.forEach { option -> node.links[option.id to option.url] = option }
         }
     }
     return root
@@ -215,8 +215,26 @@ private fun FilterTreeBranch(
             node.links.values.toList().chunked(2).forEach { options ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     options.forEach { option ->
-                        FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
-                            modifier = Modifier.weight(1f), label = { Text(option.title) })
+                        when (option.kind) {
+                            ControlKind.SINGLE, ControlKind.SORT -> Row(
+                                Modifier.weight(1f).clickable { onOpen(option.url) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = option.selected, onClick = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(option.title)
+                            }
+                            ControlKind.MULTIPLE -> Row(
+                                Modifier.weight(1f).clickable { onOpen(option.url) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = option.selected, onCheckedChange = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(option.title)
+                            }
+                            ControlKind.LINK -> FilterChip(selected = option.selected, onClick = { onOpen(option.url) },
+                                modifier = Modifier.weight(1f), label = { Text(option.title) })
+                        }
                     }
                     if (options.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -230,13 +248,12 @@ internal fun CategoryFilterGroups(groups: List<FilterGroup>, onOpen: (String) ->
     var query by remember { mutableStateOf("") }
     val expanded = remember { mutableStateMapOf<List<String>, Boolean>() }
     val searchExpanded = remember(query) { mutableStateMapOf<List<String>, Boolean>() }
-    if (groups.isEmpty()) return
     val tree = remember(groups, query) { filterTree(groups, query) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(value = query, onValueChange = { query = it },
             label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (tree.children.isEmpty()) Text("没有匹配的分类")
+        if (tree.children.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
         tree.children.values.forEach { node ->
             key(node.title) {
                 FilterTreeBranch(node, listOf(node.title), query.isNotBlank(),
