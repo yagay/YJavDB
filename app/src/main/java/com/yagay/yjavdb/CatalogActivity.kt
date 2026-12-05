@@ -52,6 +52,9 @@ import androidx.compose.ui.layout.ContentScale
 import org.json.JSONArray
 import java.net.URI
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 
 private const val SITE = "https://javdb.com/"
@@ -97,6 +100,11 @@ class CatalogActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 29) window.decorView.isForceDarkAllowed = false
         receiveLink(intent)
         val store = Store(this)
+        val workIndex = WorkMagnetIndex(this)
+        val observedWorks = mutableStateOf(workIndex.load())
+        val y115Mirror = Y115Mirror(this)
+        val mirrorState = mutableStateOf(Y115Snapshot())
+        val mirrorPrefs = getSharedPreferences("y115_link", MODE_PRIVATE)
         val cardsJs = assets.open("extract_cards.js").bufferedReader().use { it.readText() }
         val detailsJs = assets.open("extract_details.js").bufferedReader().use { it.readText() }
         val extrasJs = assets.open("extract_detail_extras.js").bufferedReader().use { it.readText() }
@@ -337,12 +345,15 @@ class CatalogActivity : ComponentActivity() {
                     decode(value)?.let { raw ->
                         runCatching {
                             val array = JSONArray(raw)
-                            MagnetTools.deduplicate((0 until minOf(array.length(), 300)).mapNotNull { i ->
+                            (0 until minOf(array.length(), 300)).mapNotNull { i ->
                                 array.optJSONObject(i)?.let {
                                     Magnet(it.optString("uri"), it.optString("label"), it.optString("size"), url)
                                 }
-                            })
-                        }.getOrNull()?.let { magnetList.value = it }
+                            }
+                        }.getOrNull()?.let { rows ->
+                            observedWorks.value = workIndex.record(observedWorks.value, url, rows)
+                            magnetList.value = MagnetTools.deduplicate(rows)
+                        }
                     }
                 }
             }
@@ -460,6 +471,36 @@ class CatalogActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+                var link115 by remember { mutableStateOf(mirrorPrefs.getBoolean("enabled", true)) }
+                var hideOwned by remember { mutableStateOf(mirrorPrefs.getBoolean("hide_owned", false)) }
+                var syncRequest by remember { mutableStateOf(0) }
+                DisposableEffect(link115) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) syncRequest++
+                        if (event == Lifecycle.Event.ON_STOP) mirrorState.value = Y115Snapshot(message = "等待重新同步")
+                    }
+                    val contentObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) { syncRequest++ }
+                    }
+                    val registered = link115 && runCatching {
+                        contentResolver.registerContentObserver(Y115Mirror.URI, true, contentObserver)
+                    }.isSuccess
+                    if (link115) lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycle.removeObserver(observer)
+                        if (registered) contentResolver.unregisterContentObserver(contentObserver)
+                    }
+                }
+                LaunchedEffect(link115, syncRequest) {
+                    if (!link115) mirrorState.value = Y115Snapshot(message = "联动已关闭")
+                    else {
+                        val previous = mirrorState.value
+                        val snapshot = withContext(Dispatchers.IO) { y115Mirror.sync(previous) }
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mirrorState.value = snapshot
+                    }
+                }
+                val resourceState = ResourceState(observedWorks.value, if (link115) mirrorState.value else Y115Snapshot())
+                CompositionLocalProvider(LocalResourceState provides resourceState) {
                 var tab by remember { mutableStateOf(PageTab.HOME) }
                 val gridStates = remember { PageCache<LazyGridState>() }
                 var largeCover by remember { mutableStateOf(listPrefs.getBoolean("large_cover", false)) }
@@ -871,6 +912,7 @@ class CatalogActivity : ComponentActivity() {
                                     }
                                     val cards = movieList.value?.takeIf { it.url == currentUrl.value }
                                         ?.cards.orEmpty().filter { valid(it.url) }
+                                        .filterNot { hideOwned && resourceState.flags(it.url).owned }
                                     val entityEntries = directory.value?.takeIf { it.url == currentUrl.value }
                                         ?.items.orEmpty()
                                     val pageControls = pagination.value?.takeIf { it.url == currentUrl.value }
@@ -936,9 +978,10 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.SAVED -> {
                                 LaunchedEffect(tab) { savedPages.value = store.pages("bookmarks") }
                                 LazyColumn(contentPadding = PaddingValues(16.dp)) {
-                                    items(savedPages.value, key = { it.url }) { item ->
+                                    items(savedPages.value.filterNot { hideOwned && resourceState.flags(it.url).owned }, key = { it.url }) { item ->
                                         ListItem(headlineContent = { Text(item.title) },
                                             supportingContent = { Text(item.url, maxLines = 1) },
+                                            trailingContent = { ResourceBadges(resourceState.flags(item.url)) },
                                             modifier = Modifier.clickable {
                                                 if (sameMoviePage(item.url, item.url)) openMovie(MovieCard(item.url, item.title, "", ""))
                                                 else openCategory(item.url)
@@ -960,6 +1003,20 @@ class CatalogActivity : ComponentActivity() {
                                             trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                                             modifier = Modifier.clickable { openLogin() }
                                         )
+                                    }
+                                    item {
+                                        ListItem(headlineContent = { Text("Y115 联动") },
+                                            supportingContent = { Text(mirrorState.value.message) },
+                                            trailingContent = { Switch(checked = link115, onCheckedChange = {
+                                                link115 = it
+                                                mirrorPrefs.edit().putBoolean("enabled", it).apply()
+                                            }) })
+                                        ListItem(headlineContent = { Text("隐藏 115 已有资源") },
+                                            trailingContent = { Switch(checked = hideOwned, enabled = link115, onCheckedChange = {
+                                                hideOwned = it
+                                                mirrorPrefs.edit().putBoolean("hide_owned", it).apply()
+                                            }) })
+                                        TextButton(enabled = link115, onClick = { syncRequest++ }) { Text("刷新 Y115 索引") }
                                     }
                                     item {
                                         ListItem(headlineContent = { Text("版本信息") },
@@ -988,6 +1045,7 @@ class CatalogActivity : ComponentActivity() {
                                     item { Text("浏览历史", style = MaterialTheme.typography.titleLarge) }
                                     items(visits.value.take(30)) { item ->
                                         ListItem(headlineContent = { Text(item.title, maxLines = 1) },
+                                            trailingContent = { ResourceBadges(resourceState.flags(item.url)) },
                                             modifier = Modifier.clickable { openWeb(item.url) })
                                     }
                                 }
@@ -1071,6 +1129,19 @@ class CatalogActivity : ComponentActivity() {
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(magnet.label.ifBlank { "请选择操作" }, maxLines = 4)
+                                    ResourceBadges(ResourceFlags(LtxMetadata.qualified(magnet),
+                                        MagnetTools.hash(magnet.uri)?.let { resourceState.mirror.owns(it) } == true))
+                                    if (link115) TextButton(onClick = {
+                                        val target = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {
+                                            setPackage(Y115Mirror.PACKAGE)
+                                            addCategory(Intent.CATEGORY_BROWSABLE)
+                                        }
+                                        try {
+                                            startActivity(target)
+                                            selectedMagnet = null
+                                            showMagnets = false
+                                        } catch (_: android.content.ActivityNotFoundException) { openError = true }
+                                    }) { Text("使用 Y115 打开") }
                                     if (openError) Text(
                                         "未找到能够打开磁力链接的应用，请先安装支持磁力链接的客户端，或复制链接。",
                                         style = MaterialTheme.typography.bodySmall,
@@ -1101,6 +1172,7 @@ class CatalogActivity : ComponentActivity() {
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -1108,7 +1180,7 @@ class CatalogActivity : ComponentActivity() {
 
 @Composable
 internal fun CoverImage(url: String, referrer: String, userAgent: String, title: String,
-                       modifier: Modifier = Modifier, onFailure: () -> Unit = {}) {
+                       modifier: Modifier = Modifier, onFailure: () -> Unit = {}, workUrl: String? = null) {
     val context = LocalContext.current
     var failed by remember(url) { mutableStateOf(false) }
     val request = remember(url, referrer, userAgent) {
@@ -1138,6 +1210,23 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                 Text("暂无封面", style = MaterialTheme.typography.labelSmall)
             }
         }
+        if (workUrl != null) ResourceBadges(LocalResourceState.current.flags(workUrl),
+            Modifier.align(Alignment.TopEnd).padding(4.dp))
+    }
+}
+
+@Composable
+internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier) {
+    if (!flags.ltx && !flags.owned) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (flags.ltx) Surface(color = Color(0xFF405C95), shape = RoundedCornerShape(5.dp)) {
+            Text("LTX", color = Color.White, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+        }
+        if (flags.owned) Surface(color = Color(0xFF287A43), shape = RoundedCornerShape(5.dp)) {
+            Text("115", color = Color.White, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+        }
     }
 }
 
@@ -1147,7 +1236,7 @@ private fun PosterCard(movie: MovieCard, userAgent: String, onImageFailure: () -
         shape = RoundedCornerShape(8.dp)) {
         CoverImage(url = movie.cover, referrer = movie.url, userAgent = userAgent,
             title = movie.title, modifier = Modifier.fillMaxWidth().aspectRatio(if (largeCover) 1.45f else 0.70f),
-            onFailure = onImageFailure)
+            onFailure = onImageFailure, workUrl = movie.url)
         Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
             Text(movie.code.ifBlank { "影片" }, fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1)

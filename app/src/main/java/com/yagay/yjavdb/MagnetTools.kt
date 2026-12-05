@@ -8,7 +8,10 @@ object MagnetTools {
     private val hashPattern = Regex("(?i)(?:^|[?&])xt=urn:btih:([a-z0-9]{32}|[a-f0-9]{40})(?:&|$)")
     private val subtitlePattern = Regex("(?i)中字|中文字幕|字幕|subtit|chinese|\\bchs\\b|\\bcht\\b|\\bsub\\b")
 
-    fun hash(uri: String): String? = hashPattern.find(uri)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+    fun hash(uri: String): String? {
+        if (!uri.startsWith("magnet:?", ignoreCase = true)) return null
+        return hashPattern.find(uri)?.groupValues?.get(1)?.let(Btih::normalize)
+    }
 
     fun sizeBytes(raw: String): Long? {
         val found = sizePattern.find(raw) ?: return null

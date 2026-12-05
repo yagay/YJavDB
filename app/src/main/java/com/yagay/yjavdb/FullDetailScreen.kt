@@ -54,7 +54,7 @@ fun FullDetailScreen(
                 CoverImage(
                     url = info?.cover?.ifBlank { movie.cover } ?: movie.cover,
                     referrer = movie.url, userAgent = userAgent,
-                    title = movie.title, modifier = Modifier.width(122.dp).height(175.dp))
+                    title = movie.title, modifier = Modifier.width(122.dp).height(175.dp), workUrl = movie.url)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(info?.title?.ifBlank { movie.title } ?: movie.title,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -180,7 +180,7 @@ fun FullDetailScreen(
                             onRelated(MovieCard(suggested.url, suggested.title, "", suggested.cover))
                         }) {
                             CoverImage(suggested.cover, movie.url, userAgent, suggested.title,
-                                Modifier.fillMaxWidth().aspectRatio(0.70f))
+                                Modifier.fillMaxWidth().aspectRatio(0.70f), workUrl = suggested.url)
                             Spacer(Modifier.height(4.dp))
                             Text(suggested.title, style = MaterialTheme.typography.labelSmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -200,7 +200,7 @@ fun FullDetailScreen(
                             onRelated(MovieCard(movieLink.url, movieLink.title, "", movieLink.cover))
                         }) {
                             CoverImage(movieLink.cover, movie.url, userAgent, movieLink.title,
-                                Modifier.fillMaxWidth().height(168.dp))
+                                Modifier.fillMaxWidth().height(168.dp), workUrl = movieLink.url)
                             Text(movieLink.title, style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
