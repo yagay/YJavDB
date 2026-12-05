@@ -63,7 +63,26 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             store.rememberMetadata(MovieCard(it.url,it.title,it.code,it.cover))
             mutable.value = mutable.value.copy(history = store.pages("history"), bookmarks = store.pages("bookmarks"))
         }
-        val evidence = WorkEvidence.from(snapshot.magnetRows.orEmpty())
+        val rows = snapshot.magnetRows.orEmpty()
+        if (rows.isNotEmpty()) {
+            recordEvidence(key, rows)
+            ResourceScanCache(app).record(snapshot.url)
+        }
+    }
+    suspend fun observePreview(url: String, rows: List<Magnet>): Boolean = withContext(Dispatchers.IO) {
+        val key = workKey(url) ?: return@withContext false
+        try {
+            lock.withLock {
+                initialize()
+                if (rows.isEmpty()) return@withLock false
+                recordEvidence(key, rows)
+                true
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
+    }
+    private fun recordEvidence(key: String, rows: List<Magnet>) {
+        val evidence = WorkEvidence.from(rows)
         if (evidence.hashes.isNotEmpty()) {
             val old = mutable.value.works[key] ?: WorkEvidence()
             val merged = old.merge(evidence)

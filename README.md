@@ -143,3 +143,7 @@ My > Logs and diagnostics supports recording, exporting and clearing local logs.
 ### Account session retention
 
 Login and browsing WebViews share the same CookieManager, DOM storage configuration and current user agent. The cookie jar is flushed asynchronously after confirmed sign-in, when returning from login, and when leaving the app. The account setting reports actual website session indicators rather than cookie presence. No credentials or cookie values are copied into preferences or logs, and server-defined expiration remains unchanged.
+
+### Visible item resource markers
+
+The resource-marker setting supports automatic visible items, manual visible items, or cache-only operation. A single foreground preview worker shares the ordinary website session and records only verified evidence in the existing SQLite index. Observations expire for rechecking after the configured 6h–7d interval. Unavailable or empty results are not asserted as absent; access restrictions pause scanning. No background site-wide traversal, resource download, or credential export occurs.

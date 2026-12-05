@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirectory: Boolean,
     coverColumns: Int, userAgent: String, hideOwned: Boolean, resourceState: ResourceState,
     positions: CatalogPositionStore, tagPageScroll: LazyListState,
-    filterExpansion: SectionExpansion, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
+    filterExpansion: SectionExpansion, preview: ResourcePreviewController, scanActive: Boolean, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
     onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
@@ -98,6 +98,8 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
             positions.restore(gridKey, keys)
         } else remember(gridKey) { LazyGridState() }
         if (keys.isNotEmpty()) RememberGridPosition(gridKey, gridState, positions, keys)
+        if (cards.isNotEmpty()) VisibleResourceScan(preview, page.url, gridState, cards, userAgent,
+            scanActive && !page.loading && !page.rendererGone && page.snapshot?.url == page.url)
         if (allCards.isEmpty() && entityEntries.isNotEmpty()) {
             NativeDirectoryGrid(
                 entries = entityEntries,

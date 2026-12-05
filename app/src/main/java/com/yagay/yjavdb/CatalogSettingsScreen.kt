@@ -37,7 +37,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 @Composable
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
-    onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, onMobilePage: (Boolean) -> Unit,
+    onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, preview: ResourcePreviewController, onMobilePage: (Boolean) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
@@ -53,6 +53,11 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         item {
             SettingsSection("Y115 联动", openSection == "link", { openSection = if (openSection == "link") "" else "link" }) {
                 Y115SettingsPanel(linked, onLinkUpdate, onLinkRefresh)
+            }
+        }
+        item {
+            SettingsSection("资源标记检测", openSection == "preview", { openSection = if (openSection == "preview") "" else "preview" }) {
+                ResourceScanSettingsPanel(preview)
             }
         }
         item {

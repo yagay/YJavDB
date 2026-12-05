@@ -78,6 +78,7 @@ class CatalogActivity : ComponentActivity() {
         val model = ViewModelProvider(this)[CatalogPageModel::class.java]
         model.initialize(this, listPrefs.getBoolean("mobile_page", false))
         val repository = CatalogDataRepository(this, lifecycleScope, diagnostics)
+        val preview = ResourcePreviewController(this, lifecycle, session, repository, diagnostics)
         repository.refresh()
         val link = Y115LinkController(this, lifecycleScope, diagnostics)
         linkController = link
@@ -120,6 +121,7 @@ class CatalogActivity : ComponentActivity() {
                     session.flush(5)
                     if (!loginMode.value || isDestroyed || isFinishing) return@launch
                     session.checking()
+                    preview.accountChanged()
                     model.clear(clearNavigation = true)
                     navPrefs.edit().remove("sections_v4").apply()
                     loginMode.value = false
@@ -366,6 +368,7 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
                                 hideOwned, resourceState, positions, tagPageScroll, filterExpansion,
+                                preview = preview, scanActive = !showFilters && !showSiteMenu && !page.loading,
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
@@ -384,6 +387,7 @@ class CatalogActivity : ComponentActivity() {
                                 LaunchedEffect(tab) { repository.refresh() }
                                 CatalogSettingsScreen(db, linked, mobilePage, page.loading,
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
+                                    preview = preview,
                                     onMobilePage = { value ->
                                         if (mobilePage != value && !page.loading) {
                                             mobilePage = value
