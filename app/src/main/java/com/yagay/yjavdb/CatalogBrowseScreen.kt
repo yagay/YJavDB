@@ -26,30 +26,17 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
     onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (tab == PageTab.LIST && showDirectory) {
-            LazyColumn(Modifier.fillMaxSize(), state = tagPageScroll,
-                contentPadding = PaddingValues(bottom = 20.dp)) {
-                item {
-                    MobilePortal(page.url, page.navigation, page.snapshot?.filters,
-                        rankingMode = false, expansion = filterExpansion, onOpen = { link ->
-                            val isTags = Uri.parse(page.url).path?.trimEnd('/') == "/tags"
-                            if (isTags && Uri.parse(link).path?.trimEnd('/') == "/tags")
-                                onFilter(link)
-                            else if (!isTags) onCategory(link)
-                        },
-                        onFilters = { onShowFilters() },
-                        onPrimary = { link ->
-                            if (!page.loading) {
-                                onCategory(link)
-                                if (Uri.parse(link).path?.trimEnd('/') == "/tags") onDirectory(true)
-                            }
-                        })
-                    Button(onClick = { onDirectory(false) },
-                        enabled = !page.loading && page.snapshot?.url == page.url,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                        Text("查看筛选结果")
+            MobilePortal(page.url, page.navigation, page.snapshot?.filters,
+                rankingMode = false, expansion = filterExpansion, onOpen = { link ->
+                    val isTags = SitePolicy.path(page.url) == "/tags"
+                    if (isTags && SitePolicy.path(link) == "/tags") onFilter(link)
+                    else if (!isTags) onCategory(link)
+                }, onFilters = onShowFilters, onPrimary = { link ->
+                    if (!page.loading) {
+                        onCategory(link)
+                        if (SitePolicy.path(link) == "/tags") onDirectory(true)
                     }
-                }
-            }
+                }, state = tagPageScroll, loading = page.loading, resultsReady = page.snapshot?.url == page.url, onResults = { onDirectory(false) })
         } else {
         if (tab == PageTab.HOME) {
             val options = page.snapshot?.home?.takeIf { it.url == page.url }

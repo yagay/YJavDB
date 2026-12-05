@@ -1,0 +1,68 @@
+package com.yagay.yjavdb
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class StoreMigrationTest {
+    private lateinit var context: Context
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+    private val other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    private val url = "https://javdb.com/v/example"
+    @Before fun setup() {
+        context = RuntimeEnvironment.getApplication()
+        context.deleteDatabase("catalog.db")
+        context.getSharedPreferences("work_magnet_index_v1", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+    @After fun cleanup() {
+        context.deleteDatabase("catalog.db")
+        context.getSharedPreferences("work_magnet_index_v1", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+    @Test fun upgradesVersionOneWithoutDeletingExistingData() {
+        val legacy = object : SQLiteOpenHelper(context, "catalog.db", null, 1) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
+            }
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unexpected legacy migration")
+        }
+        legacy.writableDatabase.apply {
+            execSQL("INSERT INTO bookmarks VALUES(?,?,?)", arrayOf(url,"saved",1))
+            execSQL("INSERT INTO history VALUES(?,?,?)", arrayOf(url,"visited",2))
+            execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)", arrayOf("magnet:?xt=urn:btih:$hash","sample","1 MB",url,3))
+        }
+        legacy.close()
+        Store(context).use { store ->
+            assertEquals(2,store.writableDatabase.version)
+            assertEquals("saved",store.pages("bookmarks").single().title)
+            assertEquals("visited",store.pages("history").single().title)
+            assertEquals("sample",store.magnets().single().label)
+            store.rememberMetadata(MovieCard(url,"saved","CODE","https://example.org/cover.jpg"))
+            assertEquals("CODE",store.pages("bookmarks").single().code)
+        }
+    }
+    @Test fun preferenceEvidenceMigrationIsIdempotentAndKeepsLtxSubset() {
+        val prefs = context.getSharedPreferences("work_magnet_index_v1", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("/v/example",setOf(hash))
+            .putStringSet("ltx:/v/example",setOf(hash,other)).commit()
+        Store(context).use { store ->
+            migrateWorkEvidence(context,store)
+            migrateWorkEvidence(context,store)
+            assertEquals(WorkEvidence(setOf(hash),setOf(hash)),store.loadEvidence()["/v/example"])
+            store.writeEvidence("/v/example", WorkEvidence(setOf(hash,other),emptySet()))
+            assertEquals(WorkEvidence(setOf(hash,other),setOf(hash)),store.loadEvidence()["/v/example"])
+        }
+        assertTrue(prefs.getBoolean("sqlite_migrated_v2",false))
+    }
+}

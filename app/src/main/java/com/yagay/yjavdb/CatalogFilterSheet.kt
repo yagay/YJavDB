@@ -23,13 +23,13 @@ internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion:
     onWebsite: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         val groups = remember(page.snapshot) { CategoryRepository.groups(page.snapshot) }
+        val presentation = rememberFilterPresentation(groups, page.url.substringBefore('?').trimEnd('/'), expansion)
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
             Text("分类与筛选", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { ListDisplayOptions(columns, onColumns) }
-                item { CategoryFilterGroups(groups, page.url.substringBefore('?').trimEnd('/'),
-                    expansion, onFilter, enabled = !page.loading) }
+                categoryFilterItems(presentation, onFilter, enabled = !page.loading)
             }
             TextButton(onClick = onWebsite, modifier = Modifier.fillMaxWidth()) { Text("在网页查看全部选项") }
         }

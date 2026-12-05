@@ -15,6 +15,7 @@ android {
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
  buildFeatures { compose = true; buildConfig = true }
+ testOptions { unitTests.isIncludeAndroidResources = true }
 }
 dependencies {
  implementation("androidx.activity:activity-compose:1.9.3")
@@ -27,4 +28,5 @@ dependencies {
  implementation("androidx.compose.material:material-icons-extended")
  implementation("io.coil-kt:coil-compose:2.7.0")
  testImplementation("junit:junit:4.13.2")
+ testImplementation("org.robolectric:robolectric:4.14.1")
 }

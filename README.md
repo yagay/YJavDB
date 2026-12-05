@@ -123,3 +123,7 @@ The current build environment does **not** include Gradle or Android SDK; **no A
 ### Follow-up screen separation
 
 CatalogBrowseScreen, CatalogFilterSheet and CatalogSettingsScreen own their UI rendering. Route and filter selection state survive activity recreation. Cached snapshots are discarded on validation and network failure; delayed hydration waits for any active parse. Settings use expandable sections. Regression tests cover cache invalidation and distinct category paths.
+
+### Lazy category rendering and migration checks
+
+Category menus and filter sheets use individually keyed lazy rows, rather than composing every expanded option in a single item. CatalogBars and CatalogRoutes isolate the app shell and native route decisions. Robolectric tests exercise SQLite schema 1 to 2 upgrade and legacy evidence migration; pure JVM tests cover large category groups and route selection.

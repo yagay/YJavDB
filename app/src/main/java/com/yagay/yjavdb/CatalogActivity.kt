@@ -190,7 +190,6 @@ class CatalogActivity : ComponentActivity() {
                 val filterExpansion = rememberSectionExpansion()
                 val tagPageScroll = rememberLazyListState()
                 val filterSheetScroll = rememberLazyListState()
-                var showMoreActions by remember { mutableStateOf(false) }
                 var showDirectory by rememberSaveable { mutableStateOf(true) }
                 var search by rememberSaveable { mutableStateOf("") }
                 var selected by remember { mutableStateOf<MovieCard?>(null) }
@@ -207,26 +206,10 @@ class CatalogActivity : ComponentActivity() {
                     }
                 }
                 fun showNativeRoute(url: String, resetDirectory: Boolean = false) {
-                    val path = Uri.parse(url).path.orEmpty().trimEnd('/')
-                    if (sameMoviePage(url, url)) {
-                        if (selected?.url?.let { sameMoviePage(it, url) } != true) {
-                            val info = page.snapshot?.details?.takeIf { sameMoviePage(it.url, url) }
-                            selected = MovieCard(url, info?.title ?: "影片详情",
-                                info?.code.orEmpty(), info?.cover.orEmpty())
-                        }
-                        return
-                    }
-                    val previousTab = tab
-                    selected = null
-                    tab = when {
-                        isHomeList(url) -> PageTab.HOME
-                        path == "/rankings" || path.startsWith("/rankings/") -> PageTab.RANK
-                        previousTab == PageTab.SEARCH && path == "/search" -> PageTab.SEARCH
-                        else -> PageTab.LIST
-                    }
-                    showDirectory = path == "/tags" &&
-                        ((resetDirectory && Uri.parse(url).query.isNullOrEmpty()) ||
-                            (!resetDirectory && previousTab == PageTab.LIST && showDirectory))
+                    val decision = resolveNativeRoute(url, tab, showDirectory, selected, page.snapshot?.details, resetDirectory)
+                    selected = decision.selected
+                    tab = decision.tab
+                    showDirectory = decision.showDirectory
                 }
                 fun openCategory(url: String) {
                     if (!valid(url)) return
@@ -262,7 +245,6 @@ class CatalogActivity : ComponentActivity() {
                     webAddress = url
                     showFilters = false
                     showSiteMenu = false
-                    showMoreActions = false
                     if (browser.url != url) openSite(url)
                 }
                 fun nativePage(url: String) {
@@ -276,7 +258,8 @@ class CatalogActivity : ComponentActivity() {
                     if (browser.url != target) openSite(target)
                 }
                 fun goBackInSite() {
-                    if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
+                    if (page.rendererGone) web.reload()
+                    else if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
                 }
                 LaunchedEffect(incomingLink) {
                     incomingLink?.let { (_, url) ->
@@ -294,9 +277,10 @@ class CatalogActivity : ComponentActivity() {
                         showNativeRoute(page.url)
                     }
                 }
-                BackHandler(loginMode.value || webMode || webDetail || selected != null ||
+                BackHandler(page.rendererGone || loginMode.value || webMode || webDetail || selected != null ||
                     tab != PageTab.HOME || page.canGoBack && page.url != SITE) {
                     when {
+                        page.rendererGone -> web.reload()
                         loginMode.value -> finishLogin()
                         webMode || webDetail -> {
                             if (browser.canGoBack()) browser.goBack()
@@ -312,99 +296,25 @@ class CatalogActivity : ComponentActivity() {
                 }
                 Scaffold(
                     topBar = {
-                        TopAppBar(
-                            title = { Text(if (loginMode.value) "JavDB 账号登录" else if (webMode || webDetail) "网页浏览" else if (selected == null) tab.title else "影片详情", fontWeight = FontWeight.Bold) },
-                            navigationIcon = {
-                                if (page.rendererGone) IconButton(onClick = web::reload) {
-                                    Icon(Icons.Default.Refresh, "恢复网页")
-                                } else if (loginMode.value) IconButton(onClick = { finishLogin() }) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "返回 App")
-                                } else if (webMode || webDetail) IconButton(onClick = { nativePage(browser.url ?: page.url) }) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "返回原生界面")
-                                } else if (selected != null) IconButton(onClick = { goBackInSite() }) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "返回")
-                                } else IconButton(onClick = { showSiteMenu = true }) {
-                                    Icon(Icons.Default.Menu, contentDescription = "网站栏目")
-                                }
-                            },
-                            actions = {
-                                if (!loginMode.value && !page.rendererGone) {
-                                    if (webMode) IconButton(onClick = { nativePage(browser.url ?: page.url) }) {
-                                        Icon(Icons.Default.ViewAgenda, contentDescription = "原生显示")
-                                    }
-                                    if (selected != null && !webMode) IconButton(onClick = { if (webDetail) nativePage(browser.url ?: page.url) else webDetail = true }) {
-                                        Icon(if (webDetail) Icons.Default.ViewAgenda else Icons.Default.Language,
-                                            contentDescription = "切换网页显示")
-                                    }
-                                    if (!webMode && selected == null && (tab == PageTab.LIST || tab == PageTab.RANK || tab == PageTab.HOME)) {
-                                        IconButton(onClick = { showFilters = true }) {
-                                            Icon(Icons.Default.Tune, contentDescription = "分类筛选")
-                                        }
-                                    }
-                                    if (!webMode && selected == null) IconButton(onClick = { tab = PageTab.SEARCH }) {
-                                        Icon(Icons.Default.Search, contentDescription = "搜索")
-                                    }
-                                    Box {
-                                        IconButton(onClick = { showMoreActions = true }) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
-                                        }
-                                        DropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
-                                            DropdownMenuItem(text = { Text("JavDB 登录") },
-                                                onClick = { showMoreActions = false; openLogin() },
-                                                leadingIcon = { Icon(Icons.Default.AccountCircle, null) })
-                                            DropdownMenuItem(text = { Text("浏览完整网页") },
-                                                onClick = { showMoreActions = false; openWeb(page.url) },
-                                                leadingIcon = { Icon(Icons.Default.OpenInBrowser, null) })
-                                            DropdownMenuItem(text = { Text("导出应用诊断") },
-                                                enabled = !page.loading,
-                                                onClick = { showMoreActions = false; exportStructureReport() },
-                                                leadingIcon = { Icon(Icons.Default.Info, null) })
-                                            DropdownMenuItem(text = { Text("刷新数据") },
-                                                onClick = { showMoreActions = false; web.reload() },
-                                                leadingIcon = { Icon(Icons.Default.Refresh, null) })
-                                            if (selected != null) DropdownMenuItem(text = { Text("磁力资源") },
-                                                onClick = { showMoreActions = false; showMagnets = true },
-                                                leadingIcon = { Icon(Icons.Default.Link, null) })
-                                        }
-                                    }
-                                }
-                            }
-                        )
+                        CatalogTopBar(tab, loginMode.value, webMode, webDetail, selected != null,
+                            page.rendererGone, page.loading, onRestore = web::reload, onFinishLogin = ::finishLogin,
+                            onNative = { nativePage(browser.url ?: page.url) }, onBack = ::goBackInSite,
+                            onMenu = { showSiteMenu = true }, onToggleWebDetail = { webDetail = true },
+                            onFilter = { showFilters = true }, onSearch = { tab = PageTab.SEARCH },
+                            onLogin = ::openLogin, onWeb = { openWeb(page.url) }, onDiagnostics = ::exportStructureReport,
+                            onRefresh = web::reload, onMagnets = { showMagnets = true })
                     },
                     bottomBar = {
-                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null) NavigationBar(modifier = Modifier.height(64.dp)) {
-                            PageTab.entries.filter { it != PageTab.SEARCH }.forEach { item ->
-                                NavigationBarItem(
-                                    selected = tab == item,
-                                    onClick = {
-                                        tab = item
-                                        when (item) {
-                                            PageTab.HOME -> openSite(SITE)
-                                            PageTab.LIST -> {
-                                                showDirectory = true
-                                                openSite(SITE + "tags")
-                                            }
-                                            PageTab.RANK -> {
-                                                showDirectory = false
-                                                openSite(SITE + "rankings")
-                                            }
-                                            else -> Unit
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(when (item) {
-                                            PageTab.HOME -> Icons.Default.Home
-                                            PageTab.LIST -> Icons.Default.GridView
-                                            PageTab.RANK -> Icons.Default.EmojiEvents
-                                            PageTab.SEARCH -> Icons.Default.Search
-                                            PageTab.SAVED -> Icons.Default.Bookmark
-                                            PageTab.MINE -> Icons.Default.Person
-                                        }, contentDescription = item.title)
-                                    },
-                                    label = { Text(item.title) }
-                                )
+                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
+                            CatalogBottomBar(tab) { item ->
+                                tab = item
+                                when (item) {
+                                    PageTab.HOME -> openSite(SITE)
+                                    PageTab.LIST -> { showDirectory = true; openSite(SITE + "tags") }
+                                    PageTab.RANK -> { showDirectory = false; openSite(SITE + "rankings") }
+                                    else -> Unit
+                                }
                             }
-                        }
                     }
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)) {

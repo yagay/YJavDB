@@ -65,9 +65,10 @@ internal fun OfficialLoginPanel(
                         const form = !!document.querySelector('input[type="password"]');
                         return signedIn ? "signed_in" : form ? "form" : "unknown";
                     })()""") { result ->
+                        if (view?.url != url) return@evaluateJavascript
                         sessionHint = when {
-                            result.contains("signed_in") -> "检测到网站退出登录入口，可以返回 App。"
-                            result.contains("form") -> "登录表单仍显示，请完成网站登录。"
+                            result.orEmpty().contains("signed_in") -> "检测到网站退出登录入口，可以返回 App。"
+                            result.orEmpty().contains("form") -> "登录表单仍显示，请完成网站登录。"
                             else -> "无法确认登录状态，请在网页确认后返回 App。"
                         }
                     }

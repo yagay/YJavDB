@@ -20,9 +20,11 @@ internal class CatalogPositionStore(context: Context) {
     }
     fun save(route: String, index: Int, offset: Int) {
         val id = key(route)
-        val old = prefs.all.entries.sortedBy { (it.value as? String)?.substringAfterLast(':')?.toLongOrNull() ?: 0L }
         val editor = prefs.edit()
-        if (!prefs.contains(id) && old.size >= 100) old.take(old.size-99).forEach { editor.remove(it.key) }
+        if (!prefs.contains(id)) {
+            val old = prefs.all.entries.sortedBy { (it.value as? String)?.substringAfterLast(':')?.toLongOrNull() ?: 0L }
+            if (old.size >= 100) old.take(old.size-99).forEach { editor.remove(it.key) }
+        }
         editor.putString(id, "$index:$offset:${System.currentTimeMillis()}").apply()
     }
 }

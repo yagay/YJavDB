@@ -5,6 +5,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,99 +78,71 @@ internal fun rememberSectionExpansion(): SectionExpansion =
 
 @Composable
 internal fun MobilePortal(
-    currentUrl: String,
-    navigation: SiteNavigation?,
-    filters: SiteFilters?,
-    rankingMode: Boolean,
-    expansion: SectionExpansion,
-    onOpen: (String) -> Unit,
-    onFilters: () -> Unit,
-    onPrimary: (String) -> Unit = onOpen,
+    currentUrl: String, navigation: SiteNavigation?, filters: SiteFilters?, rankingMode: Boolean,
+    expansion: SectionExpansion, onOpen: (String) -> Unit, onFilters: () -> Unit,
+    onPrimary: (String) -> Unit = onOpen, state: LazyListState, loading: Boolean,
+    resultsReady: Boolean, onResults: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val url = currentUrl.substringBefore('?').trimEnd('/')
-        val isTagsPage = runCatching { java.net.URI(currentUrl).path.trimEnd('/') == "/tags" }.getOrDefault(false)
+    val url = currentUrl.substringBefore('?').trimEnd('/')
+    val isTagsPage = SitePolicy.path(currentUrl) == "/tags"
+    val mainEntries = remember(navigation, isTagsPage) {
+        if (isTagsPage) navigation?.categories.orEmpty().filter { SitePolicy.path(it.url) == "/tags" }
+            .distinctBy { Triple(it.path, it.title, it.url) } else emptyList()
+    }
+    val roots = remember(mainEntries) { categoryTree(mainEntries) { it.path + it.title } }
+    val scope = "portal|$url"
+    val rows = visibleCategoryRows(roots, { it.entries.distinctBy { link -> link.url }.size > 1 },
+        { expansion.isOpen("$scope|${it.id}") })
+    val groups = rememberFilterPresentation(filters?.groups.orEmpty(), url, expansion)
+    val extraLinks = remember(navigation, isTagsPage) {
+        if (isTagsPage) emptyList() else navigation?.links.orEmpty().filter(::isSiteSectionLink).filterNot { link ->
+            mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(bottom = 20.dp)) {
         if (isTagsPage) {
-            val mainEntries = navigation?.categories.orEmpty().filter {
-                runCatching { java.net.URI(it.url).path.trimEnd('/') == "/tags" }.getOrDefault(false)
-            }.distinctBy { Triple(it.path, it.title, it.url) }
-            if (mainEntries.isNotEmpty()) {
-                val roots = remember(mainEntries) { categoryTree(mainEntries) { it.path + it.title } }
-                val scope = "portal|$url"
-                val rows = visibleCategoryRows(roots, { it.entries.distinctBy { link -> link.url }.size > 1 },
-                    { expansion.isOpen("$scope|${it.id}") })
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    rows.forEach { row ->
-                        key(row.node.id) {
-                            NavigationCategoryRow(row, roots, expansion, scope, onPrimary, currentUrl)
-                        }
-                    }
+            items(rows, key = { "portal|${it.node.id}" }) { row ->
+                Box(Modifier.padding(horizontal = 14.dp)) {
+                    NavigationCategoryRow(row, roots, expansion, scope, onPrimary, currentUrl)
                 }
             }
-            Text("标签筛选", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 14.dp, top = 8.dp))
-            Text("按网站原有分类选择标签，已选择的标签可再次点击取消。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 14.dp))
+            item(key = "portal-heading") {
+                Text("标签筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+            }
         } else if (!rankingMode) {
-            Text("浏览分类", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 14.dp, top = 8.dp))
-            mobileSiteEntries.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "portal-heading") { Text("浏览分类", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
+            items(mobileSiteEntries.chunked(2), key = { "section|" + it.first().url }) { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { entry -> SiteEntryTile(entry, onOpen, Modifier.weight(1f)) }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-        } else {
-            Text("排行榜", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                fontWeight = FontWeight.Bold)
-            Text("榜单分类和时间范围以网站当前页实际选项为准。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 14.dp))
+        } else item(key = "portal-heading") {
+            Text("排行榜", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(14.dp))
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onFilters) {
-                Icon(Icons.Default.Tune, null)
-                Spacer(Modifier.width(5.dp))
-                Text("筛选与排序")
-            }
-            if (isTagsPage) {
-                // The site's default tag category is Censored. Never derive this
-                // destination from unrelated navbar/actor links.
-                AssistChip(onClick = { onPrimary("https://javdb.com/tags") },
-                    label = { Text("清除条件") })
-            }
-            if (!isTagsPage && !rankingMode) {
-                TextButton(onClick = { onOpen("https://javdb.com/tags") }) { Text("全部标签") }
+        item(key = "portal-controls") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onFilters) { Icon(Icons.Default.Tune, null); Spacer(Modifier.width(5.dp)); Text("筛选与排序") }
+                if (isTagsPage) AssistChip(onClick = { onPrimary(SITE + "tags") }, label = { Text("清除条件") })
+                if (!isTagsPage && !rankingMode) TextButton(onClick = { onOpen(SITE + "tags") }) { Text("全部标签") }
             }
         }
-        if (isTagsPage && filters?.groups.isNullOrEmpty()) {
-            Text("正在读取网站标签分类，若页面要求登录请先完成网页登录。",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-        }
-        val pageGroups = filters?.groups.orEmpty()
-        CategoryFilterGroups(pageGroups, url, expansion, onOpen)
-        if (!isTagsPage) navigation?.links?.filter(::isSiteSectionLink)?.filterNot { link ->
-            mobileSiteEntries.any { it.url.trimEnd('/') == link.url.substringBefore('?').trimEnd('/') }
-        }?.takeIf { it.isNotEmpty() }?.let { links ->
-            Text("更多网页栏目", style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                links.forEach { item ->
-                    AssistChip(onClick = { onOpen(item.url) }, label = { Text(item.title) })
+        categoryFilterItems(groups, onOpen, enabled = !loading, horizontalPadding = 14)
+        if (extraLinks.isNotEmpty()) item(key = "portal-more") {
+            Column(Modifier.padding(horizontal = 14.dp)) {
+                Text("更多网页栏目", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    extraLinks.forEach { item -> AssistChip(onClick = { onOpen(item.url) }, label = { Text(item.title) }) }
                 }
             }
+        }
+        item(key = "portal-results") {
+            Button(onClick = onResults, enabled = !loading && resultsReady,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) { Text("查看筛选结果") }
         }
     }
 }
@@ -298,61 +272,91 @@ private fun BusinessOption(option: FilterLink, onOpen: (String) -> Unit, modifie
     }
 }
 
+internal sealed interface FilterRenderItem {
+    val key: String
+    data class Header(val row: CategoryRow<FilterGroup>, val title: String) : FilterRenderItem {
+        override val key = "header|${row.node.id}"
+    }
+    data class Options(override val key: String, val depth: Int, val links: List<FilterLink>) : FilterRenderItem
+    data class Label(override val key: String, val title: String) : FilterRenderItem
+}
+
+internal fun filterRenderItems(roots: List<CategoryNode<FilterGroup>>, sorting: List<FilterGroup>,
+    isOpen: (CategoryNode<FilterGroup>) -> Boolean): List<FilterRenderItem> = buildList {
+    visibleCategoryRows(roots, { it.entries.isNotEmpty() }, isOpen).forEach { row ->
+        val links = row.node.entries.flatMap { it.links }.distinctBy { it.title to it.url }
+        val selected = links.count { it.selected }
+        val title = row.node.title + (if (links.isNotEmpty()) " (${links.size})" else "") +
+            (if (selected > 0) " · 已选 $selected" else "")
+        add(FilterRenderItem.Header(row, title))
+        if (row.open) links.chunked(2).forEachIndexed { index, pair ->
+            add(FilterRenderItem.Options("options|${row.node.id}|$index", row.depth + 1, pair))
+        }
+    }
+    if (sorting.isNotEmpty()) {
+        add(FilterRenderItem.Label("sort", "排序"))
+        sorting.forEachIndexed { index, group ->
+            if (sorting.size > 1) add(FilterRenderItem.Label("sort|$index", group.title))
+            group.links.forEachIndexed { n, link ->
+                add(FilterRenderItem.Options("sort|$index|$n", 0, listOf(link)))
+            }
+        }
+    }
+}
+
+internal data class FilterPresentation(
+    val query: String, val onQuery: (String) -> Unit, val showSearch: Boolean,
+    val emptyMessage: String?, val entries: List<FilterRenderItem>,
+    val toggle: (CategoryRow<FilterGroup>) -> Unit
+)
+
 @Composable
-internal fun CategoryFilterGroups(
-    groups: List<FilterGroup>, route: String, expansion: SectionExpansion, onOpen: (String) -> Unit,
-    showSearch: Boolean = true, enabled: Boolean = true
-) {
+internal fun rememberFilterPresentation(groups: List<FilterGroup>, route: String,
+    expansion: SectionExpansion): FilterPresentation {
     var query by rememberSaveable(route) { mutableStateOf("") }
-    val filters = groups.filter { it.role == GroupRole.FILTER }
-    val sorting = groups.filter { it.role == GroupRole.SORT }
-    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val filters = remember(groups) { groups.filter { it.role == GroupRole.FILTER } }
+    val sorting = remember(groups) { groups.filter { it.role == GroupRole.SORT } }
+    val terms = remember(query) { query.trim().split(Regex("\\s+")).filter { it.isNotBlank() } }
     val searching = terms.isNotEmpty()
     val visible = remember(filters, terms) {
         filters.mapNotNull { group ->
-            val matches = group.links.filter { link ->
-                terms.all { (group.categoryPath().joinToString(" ") + " " + link.title).contains(it, ignoreCase = true) }
-            }
+            val path = group.categoryPath().joinToString(" ")
+            val matches = group.links.filter { link -> terms.all { "$path ${link.title}".contains(it, ignoreCase = true) } }
             if (matches.isEmpty()) null else group.copy(links = matches)
         }
     }
     val roots = remember(visible) { categoryTree(visible) { it.categoryPath() } }
     val scope = "filter|$route"
-    val rows = visibleCategoryRows(roots, { it.entries.isNotEmpty() }, {
-        searching || expansion.isOpen("$scope|${it.id}")
-    })
-    Column(Modifier.fillMaxWidth().padding(horizontal = if (showSearch) 14.dp else 0.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (showSearch && filters.isNotEmpty()) OutlinedTextField(query, { query = it },
-            label = { Text("搜索分类") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        if (visible.isEmpty() && sorting.isEmpty()) Text(if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类")
-        rows.forEach { row ->
-            key(row.node.id) {
-                val node = row.node
-                val links = node.entries.flatMap { it.links }.distinctBy { it.title to it.url }
-                val selected = links.count { it.selected }
-                val title = node.title + (if (links.isNotEmpty()) " (${links.size})" else "") +
-                    (if (selected > 0) " · 已选 $selected" else "")
-                CategoryTreeHeader(row, title,
-                    onToggle = { if (!searching) expansion.toggle(scope, node, roots.siblingsOf(node), row.open) })
-                if (row.open && links.isNotEmpty()) {
-                    Column(Modifier.fillMaxWidth().padding(start = categoryIndent(row.depth + 1)),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        links.chunked(2).forEach { options ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                options.forEach { option -> BusinessOption(option, onOpen, Modifier.weight(1f), enabled) }
-                                if (options.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+    val entries = filterRenderItems(roots, sorting) { searching || expansion.isOpen("$scope|${it.id}") }
+    return FilterPresentation(query, { query = it }, filters.isNotEmpty(),
+        if (entries.isEmpty()) if (groups.isEmpty()) "暂时没有可用选项" else "没有匹配的分类" else null,
+        entries, { row -> if (!searching) expansion.toggle(scope, row.node, roots.siblingsOf(row.node), row.open) })
+}
+
+/** Each visible header and each option row gets its own lazy item, including large expanded groups. */
+internal fun LazyListScope.categoryFilterItems(model: FilterPresentation, onOpen: (String) -> Unit,
+    enabled: Boolean = true, showSearch: Boolean = true, horizontalPadding: Int = 0) {
+    if (showSearch && model.showSearch) item(key = "filter-search") {
+        OutlinedTextField(model.query, model.onQuery, label = { Text("搜索分类") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding.dp))
+    }
+    model.emptyMessage?.let { message -> item(key = "filter-empty") {
+        Text(message, modifier = Modifier.padding(horizontal = horizontalPadding.dp))
+    } }
+    items(model.entries, key = { it.key }, contentType = {
+        when (it) { is FilterRenderItem.Header -> "header"; is FilterRenderItem.Options -> "options"; is FilterRenderItem.Label -> "label" }
+    }) { entry ->
+        Box(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding.dp)) {
+            when (entry) {
+                is FilterRenderItem.Header -> CategoryTreeHeader(entry.row, entry.title,
+                    onToggle = { model.toggle(entry.row) })
+                is FilterRenderItem.Options -> Row(Modifier.fillMaxWidth().padding(start = categoryIndent(entry.depth)),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    entry.links.forEach { option -> BusinessOption(option, onOpen, Modifier.weight(1f), enabled) }
+                    if (entry.depth > 0 && entry.links.size == 1) Spacer(Modifier.weight(1f))
                 }
-            }
-        }
-        if (sorting.isNotEmpty()) {
-            Text("排序", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            sorting.forEach { group ->
-                if (sorting.size > 1) Text(group.title, style = MaterialTheme.typography.labelMedium)
-                group.links.forEach { option -> BusinessOption(option, onOpen, Modifier.fillMaxWidth(), enabled) }
+                is FilterRenderItem.Label -> Text(entry.title, style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold)
             }
         }
     }
