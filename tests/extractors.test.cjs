@@ -555,3 +555,22 @@ assert.deepEqual(groupedNavigation.menu.map(({title,path}) => [title,path]),
   [['演員',[]],['有碼',['演員']]]);
 assert.equal(groupedNavigation.links.some(link => link.title === '有碼'), false);
 console.log('PASS: collapsible site menu preserves verified parent and child links');
+
+const choiceClasses = names => ({ contains: name => names.includes(name) });
+const choice = (title, href, selected) => ({
+  textContent: title, classList:choiceClasses(selected?['is-selected']:[]),
+  getAttribute:key=>key==='href'?href:null,
+  closest:()=>null, matches:selector=>selected && selector.includes('.is-selected')
+});
+const chosen = choice('Current choice', null, true);
+const alternative = choice('Other choice', '/?vft=other', false);
+const choiceGroup = {
+  parentElement:null, children:[], getAttribute:()=>null, matches:()=>false, closest:()=>null,
+  querySelectorAll:selector=>selector==='a[href]'?[alternative]:selector.startsWith('button.is-selected')?[chosen]:[]
+};
+const selectedFilters = run('extract_filters.js', {
+  querySelectorAll:selector=>selector.includes('.filter-panel')?[choiceGroup]:[]
+}, 'https://javdb.com/');
+assert.ok(selectedFilters.groups[0].links.some(x=>x.title==='Current choice' && x.selected && x.disabled));
+assert.ok(selectedFilters.groups[0].links.some(x=>x.title==='Other choice' && !x.selected && !x.disabled));
+console.log('PASS: selected button is retained without inventing a clickable action');

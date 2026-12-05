@@ -81,4 +81,18 @@ class CatalogPolicyTest {
         val groups = homeFilterGroups(home, SiteFilters(route,listOf(existing)))
         assertEquals(setOf(listOf("Root","A"),listOf("Root","B")), groups.map { it.categoryPath() }.toSet())
     }
+
+    @Test fun filterVerificationDistinguishesSameSizeFromSameResults() {
+        val source = "https://javdb.com/"
+        val target = source + "?sort=recent"
+        val first = PageSnapshot(source,PageKind.HOME,listing=MovieListing(source,"list",
+            listOf(MovieCard("https://javdb.com/v/a","a","","")),""))
+        val second = PageSnapshot(target,PageKind.HOME,listing=MovieListing(target,"list",
+            listOf(MovieCard("https://javdb.com/v/b","b","","")),""))
+        val changed = verifyFilter(first,second,target)
+        assertTrue(changed.destinationMatches)
+        assertTrue(changed.resultsChanged)
+        assertFalse(verifyFilter(first,first,target).destinationMatches)
+        assertFalse(verifyFilter(first,first,source).resultsChanged)
+    }
 }

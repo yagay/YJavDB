@@ -46,18 +46,21 @@
     node.classList?.contains('active') ||
     node.classList?.contains('is-active') ||
     node.classList?.contains('selected') ||
+    node.classList?.contains('is-selected') ||
+    node.getAttribute?.('aria-pressed') === 'true' ||
     node.getAttribute?.('aria-current') === 'page' ||
     node.getAttribute?.('aria-selected') === 'true' ||
-    node.closest?.('.is-active, .selected, .active')
+    node.closest?.('li.is-active, li.selected, li.active, li.is-selected')
   );
   const add = (title, list, path = [clean(title) || '筛选'], kind = 'LINK', field = '') => {
     const links = [], seen = new Set();
     list.forEach(item => {
       const url = allowed(item.url);
       const name = clean(item.title);
-      if (!url || !name || seen.has(url) || !isFilterTarget(url)) return;
-      seen.add(url);
-      links.push({title:name, url, selected:!!item.selected, kind, id:JSON.stringify([path,field,item.value ?? name])});
+      const identity = JSON.stringify([name, url]);
+      if (!url || !name || seen.has(identity) || !isFilterTarget(url)) return;
+      seen.add(identity);
+      links.push({title:name, url, selected:!!item.selected, disabled:!!item.disabled, kind, id:JSON.stringify([path,field,item.value ?? name])});
     });
     if (!links.length) return;
     const signature = JSON.stringify([field || clean(title), kind, path, links.map(item => item.url).sort()]);
@@ -67,10 +70,22 @@
     groups.push(group);
     if (inForm) formGroups.push(group);
   };
-  const anchors = root => Array.from(root.querySelectorAll('a[href]')).map(a => ({
-    title: a.textContent || a.title || a.getAttribute('aria-label'),
-    url: a.getAttribute('href'), selected: active(a), owner: a.closest?.(groupSelector)
-  }));
+  const anchors = root => {
+    const nodes = new Set(root.querySelectorAll('a[href]'));
+    // A site's current choice may be a selected button or anchor without a URL.
+    root.querySelectorAll?.('button.is-selected, a.is-selected:not([href]), [aria-pressed="true"], [aria-selected="true"]').forEach(node => nodes.add(node));
+    return Array.from(nodes).map(a => {
+      const selected = active(a);
+      const raw = a.getAttribute('href');
+      const target = allowed(raw);
+      return {
+        title: a.textContent || a.title || a.getAttribute('aria-label'),
+        url: target || (selected ? location.href : ''),
+        selected, disabled: !target || !!a.disabled || a.getAttribute('aria-disabled') === 'true' || !!a.classList?.contains('is-disabled'),
+        owner: a.closest?.(groupSelector)
+      };
+    });
+  };
   const containers = [
     '.filter-panel', '.filter-group', '.filter-section', '.filters', '.filter',
     '.tag-list', '.sort-options', '.sort', '.ranking-tabs',
@@ -85,7 +100,8 @@
     // An ancestor must not duplicate links that belong to a nested group.
     const local = anchors(el).filter(item => !item.owner || item.owner === el ||
       !el.contains?.(item.owner));
-    const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(title);
+    const sort = el.matches?.('.sort-options,.sort,.sort-list') || /^(?:sort|order|排序)$/i.test(title) ||
+      local.some(item => /^(?:sorted by|sort by)|排序$/i.test(clean(item.title)));
     const rank = el.matches?.('.ranking-tabs') && /^\/rankings(?:\/|$)/.test(currentPath);
     add(title, local, ancestorPath(el, title), sort ? 'SORT' : rank ? 'SINGLE' : 'LINK');
   });

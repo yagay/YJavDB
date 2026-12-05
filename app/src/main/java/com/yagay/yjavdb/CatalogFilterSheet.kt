@@ -27,6 +27,7 @@ internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion:
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
             Text("分类与筛选", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
+            if (page.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { ListDisplayOptions(columns, onColumns) }
                 categoryFilterItems(presentation, onFilter, enabled = !page.loading)

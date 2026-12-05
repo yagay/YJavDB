@@ -168,6 +168,7 @@ class CatalogActivity : ComponentActivity() {
                         return
                     }
                     diagnostics.event("filter_apply")
+                    web.beginFilter(url, snapshot)
                     val target = Uri.parse(url)
                     val keepChooser = tab == PageTab.LIST && showDirectory &&
                         target.path?.trimEnd('/') == "/tags"

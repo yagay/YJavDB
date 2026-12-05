@@ -15,11 +15,18 @@ internal fun homeOptionLabel(title: String): String = when (title.trim().lowerca
 
 /** Combine both page extractors without losing the hierarchy or original destinations. */
 internal fun homeFilterGroups(options: HomeOptions?, fallback: SiteFilters?): List<FilterGroup> {
-    val parsed = fallback?.groups.orEmpty()
+    val homeItems = options?.filters.orEmpty() + options?.sorting.orEmpty()
+    val parsed = fallback?.groups.orEmpty().map { group ->
+        group.copy(links = group.links.map { link ->
+            val matches = homeItems.filter { it.url == link.url && homeOptionLabel(it.title) == homeOptionLabel(link.title) }
+            if (matches.isEmpty()) link else link.copy(selected = matches.any { it.selected }, disabled = matches.all { it.disabled })
+        })
+    }
     fun supplement(items: List<HomeOption>, role: GroupRole): List<FilterGroup> =
         items.groupBy { it.group to it.path }.mapNotNull { (key, candidates) ->
-            val covered = parsed.filter { it.role == role && (key.second.isEmpty() || it.categoryPath() == key.second) }.flatMap { it.links }.map { it.url }.toSet()
-            val values = candidates.filterNot { it.url in covered }
+            val covered = parsed.filter { it.role == role && (key.second.isEmpty() || it.categoryPath() == key.second) }
+                .flatMap { it.links }.map { homeOptionLabel(it.title) to it.url }.toSet()
+            val values = candidates.filterNot { (homeOptionLabel(it.title) to it.url) in covered }
             if (values.isEmpty()) return@mapNotNull null
             val path = key.second.ifEmpty { listOf(if (role == GroupRole.SORT) "排序" else "筛选 ${key.first + 1}") }
             FilterGroup(path.last(), values.map {

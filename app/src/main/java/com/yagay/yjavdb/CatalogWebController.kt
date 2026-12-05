@@ -24,6 +24,12 @@ internal class CatalogWebController(
     private var lastVisitGeneration = -1L
     private var startedAt = 0L
     private var acceptedGeneration = -1L
+    private data class PendingFilter(val target: String, val before: PageSnapshot?)
+    private var pendingFilter: PendingFilter? = null
+    fun beginFilter(target: String, before: PageSnapshot?) {
+        pendingFilter = PendingFilter(target, before)
+        diagnostics.event("filter_requested", "sameRoute" to (target == before?.url).asLog())
+    }
     private val ctx = context
     val webView: WebView = createLightWebView(context).apply {
         settings.javaScriptEnabled = true
@@ -95,10 +101,15 @@ internal class CatalogWebController(
         invalidate()
         model.fail(url, message)
         diagnostics.event("page_failed")
+        if (pendingFilter != null) { diagnostics.event("filter_load_failed"); pendingFilter = null }
     }
     fun currentRoute(): String = model.state.value.url
     fun open(url: String) {
         if (destroyed || !valid(url)) return
+        if (pendingFilter?.target?.let { it != url } == true) {
+            diagnostics.event("filter_superseded")
+            pendingFilter = null
+        }
         if (rendererLost) { onRendererRetry(); return }
         invalidate(); failed = false; model.start(url, mobile())
         webView.loadUrl(url)
@@ -139,6 +150,7 @@ internal class CatalogWebController(
                     parseJob?.join()
                     if (expected == generation && !failed && acceptedGeneration != expected) {
                         diagnostics.event("parse_exhausted")
+                        if (pendingFilter != null) { diagnostics.event("filter_parse_failed"); pendingFilter = null }
                         model.fail(currentRoute(), "网页解析失败，请重试或打开网页模式")
                     }
                 }
@@ -170,6 +182,18 @@ internal class CatalogWebController(
             if (destroyed || failed || login() || expected != generation || webView.url != url) return@launch
             acceptedGeneration = expected
             model.accept(snapshot)
+            pendingFilter?.let { request ->
+                if (!snapshot.blocked && snapshot.usable()) {
+                    val result = verifyFilter(request.before, snapshot, request.target)
+                    diagnostics.event("filter_result", "destination" to result.destinationMatches.asLog(),
+                        "selectionChanged" to result.selectionChanged.asLog(), "resultsChanged" to result.resultsChanged.asLog(),
+                        "selected" to result.selectedCount)
+                    pendingFilter = null
+                } else if (snapshot.blocked) {
+                    diagnostics.event("filter_blocked")
+                    pendingFilter = null
+                }
+            }
             diagnostics.event("parsed", "ms" to snapshot.elapsedMs, "failed" to snapshot.failedExtractors,
                 "groups" to (snapshot.filters?.groups?.size ?: 0), "cards" to (snapshot.listing?.cards?.size ?: 0),
                 "blocked" to snapshot.blocked.asLog(), "kind" to snapshot.kind.ordinal, "generation" to expected,

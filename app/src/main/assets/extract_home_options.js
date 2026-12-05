@@ -29,14 +29,16 @@
     const inSort = !!sortGroup || /^(sorted by|sort by)|排序$/i.test(title);
     const layout = /^(large cover|small cover|大封面|小封面|大圖|小圖)$/i.test(title);
     if (layout) return;
-    if (!raw || /^\s*(?:#|javascript:)/i.test(raw)) { unrecognized++; return; }
+    const selected = node.matches('.is-active,.active,.selected,.is-selected,.is-info,.is-link,[aria-selected="true"],[aria-current="page"]') ||
+      !!node.closest('li.is-active,li.active');
+    const hasTarget = !!raw && !/^\s*(?:#|javascript:)/i.test(raw);
+    // Keep a selected non-navigable control for state display, never invent an action.
+    if (!hasTarget && !selected) { unrecognized++; return; }
     let url;
-    try { url = new URL(raw, here.href); } catch (_) { return; }
+    try { url = new URL(hasTarget ? raw : here.href, here.href); } catch (_) { return; }
     const crossListTab = tabGroup && listingRoute.test(here.pathname) && listingRoute.test(url.pathname);
     if (url.protocol !== 'https:' || url.origin !== here.origin || url.username || url.password ||
         (url.pathname !== here.pathname && !crossListTab) || url.hash) return;
-    const selected = node.matches('.is-active,.active,.selected,.is-selected,.is-info,.is-link,[aria-selected="true"],[aria-current="page"]') ||
-      !!node.closest('li.is-active,li.active');
     const inTabs = !!tabGroup && !inSort;
     const changed = new Set([...here.searchParams.keys(),...url.searchParams.keys()]);
     for (const key of [...changed]) if (JSON.stringify(here.searchParams.getAll(key)) === JSON.stringify(url.searchParams.getAll(key))) changed.delete(key);
@@ -50,7 +52,7 @@
     const key = JSON.stringify([inTabs?'tab':inSort?'sort':'filter',groupId,title,url.href]);
     if (seen.has(key)) return;
     seen.add(key);
-    const disabled = node.matches(":disabled,[aria-disabled=true],.is-disabled") ||
+    const disabled = !hasTarget || node.matches(":disabled,[aria-disabled=true],.is-disabled") ||
       !!node.closest("[aria-disabled=true],li.is-disabled");
     group.push({title,url:url.href,selected,disabled,group:groupId,path:pathFor(container)});
   });
