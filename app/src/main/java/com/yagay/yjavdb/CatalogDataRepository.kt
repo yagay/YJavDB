@@ -72,7 +72,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             recordOwned(rows.mapNotNull { MagnetTools.hash(it.uri) }.toSet(),mirror)
         }
     }
-    // Detail-triggered local provider sync also migrates previously known works.
+    // Local provider sync matches every cached work, without requesting catalogue pages.
     fun rememberOwned(snapshot: Y115Snapshot) = work("owned_evidence") {
         if (!snapshot.live) return@work
         val hashes = mutable.value.works.values.flatMap { it.hashes }.toSet()
@@ -82,16 +82,30 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         val old = mutable.value.ownedEvidence
         val changes = linkedMapOf<String, Set<String>>()
         val now = System.currentTimeMillis()
+        var matched = 0
+        var missing = 0
+        var expired = 0
         hashes.forEach { hash ->
-            val extra = snapshot.confirmedLocations(hash,now) - old[hash].orEmpty()
+            val locations = snapshot.confirmedLocations(hash,now)
+            if(locations.isNotEmpty()) matched++
+            else if(hash in snapshot.entries || hash in snapshot.historyEntries) expired++ else missing++
+            val extra = locations - old[hash].orEmpty()
             if (extra.isNotEmpty()) changes[hash] = extra
         }
+        diagnostics.event("owned_match_summary","checked" to hashes.size,"matched" to matched,
+            "missing" to missing,"expired" to expired,"new" to changes.size)
         if (changes.isEmpty()) return
         store.writeOwnedEvidence(changes)
         val merged = old.toMutableMap()
         changes.forEach { (hash, locations) -> merged[hash] = old[hash].orEmpty() + locations }
         mutable.value = mutable.value.copy(ownedEvidence = merged.toMap())
         diagnostics.event("owned_evidence_saved","hashes" to changes.size)
+    }
+    /** Record an explicitly opened magnet against its verified detail route, before handoff. */
+    fun rememberOpenedMagnet(magnet: Magnet) = work("opened_magnet") {
+        val key = workKey(magnet.pageUrl) ?: return@work
+        if (MagnetTools.hash(magnet.uri) == null) return@work
+        recordObservation(key,listOf(magnet))
     }
     fun clearScanObservations() = work("clear_observations") {
         store.clearObservations()

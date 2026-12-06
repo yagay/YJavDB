@@ -211,6 +211,9 @@ class CatalogActivity : ComponentActivity() {
                 var selectedMagnet by remember(page.url, selected?.url) { mutableStateOf<Magnet?>(null) }
                 fun openMagnet(magnet: Magnet) {
                     diagnostics.event("resource_select")
+                    val origin = magnet.pageUrl.takeIf { workKey(it) != null }
+                        ?: selected?.url?.takeIf { workKey(it) != null }
+                    if (origin != null) repository.rememberOpenedMagnet(magnet.copy(pageUrl = origin))
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {
                         addCategory(Intent.CATEGORY_BROWSABLE)
                     }

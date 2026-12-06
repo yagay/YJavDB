@@ -60,7 +60,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
         try {
             values.forEach { (hash,locations) ->
                 val normalized = Btih.normalize(hash)
-                if (normalized != null) locations.filter { it in setOf("saved","played","temp") }.forEach { location ->
+                if (normalized != null) locations.filter { it in setOf("saved","played","temp","downloaded") }.forEach { location ->
                     val cv = ContentValues().apply {
                         put("hash",normalized); put("location",location); put("confirmed",System.currentTimeMillis())
                     }

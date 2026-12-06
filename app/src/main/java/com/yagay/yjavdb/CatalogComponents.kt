@@ -40,8 +40,8 @@ internal fun Y115SettingsPanel(state: LinkState, counts: Y115MatchCounts, update
     val index = state.indexCounts
     ListItem(headlineContent = { Text("Y115 已同步索引") },
         supportingContent = {
-            Text(if (index == null) "尚未成功同步；进入详情页后读取本地索引"
-                else "上次成功同步 · 已保存 ${index.saved} / 已播放 ${index.played} / 临时 ${index.temp}\n分类可能重叠，总数按磁力去重")
+            Text(if (index == null) "尚未成功同步；启动或返回前台自动读取本地索引"
+                else "实时 ${index.liveTotal} · 永久历史 ${index.historyTotal} · 下载完成 ${index.downloaded}\n实时位置：保存 ${index.saved} / 播放 ${index.played} / 临时 ${index.temp}\n总数按磁力去重")
         }, trailingContent = { Text(index?.let { "${it.total} 个" } ?: "—") })
     ListItem(headlineContent = { Text("YJavDB 已检测") },
         supportingContent = { Text("累计已读取详情页磁力 · ${counts.scannedHashes} 个去重磁力") },
@@ -62,7 +62,10 @@ internal fun Y115SettingsPanel(state: LinkState, counts: Y115MatchCounts, update
     ListItem(headlineContent = { Text("临时资源") }, trailingContent = {
         Switch(settings.temp, { update(settings.copy(temp = it)) }, enabled = settings.enabled) })
     HorizontalDivider()
-    ListItem(headlineContent = { Text("仅详情页同步本地索引") },
-        supportingContent = { Text("永久保留已确认的历史记录；关闭联动只隐藏标记，不清除记录。") },
+    ListItem(headlineContent = { Text("历史下载完成") }, trailingContent = {
+        Switch(settings.downloaded, { update(settings.copy(downloaded = it)) }, enabled = settings.enabled) })
+    ListItem(headlineContent = { Text("自动同步本地索引") },
+        supportingContent = { Text("启动、返回前台及 Y115 索引更新时同步；不请求 JAVDB 列表或详情。") },
         trailingContent = { Text("固定开启") })
+    TextButton(onClick = refresh, enabled = settings.enabled && !state.syncing) { Text("立即同步本地索引") }
 }

@@ -1,7 +1,8 @@
 package com.yagay.yjavdb
 
 /** Historical statistics only: these counts do not assert current cloud ownership. */
-internal data class Y115IndexCounts(val total: Int, val saved: Int, val played: Int, val temp: Int, val at: Long) {
+internal data class Y115IndexCounts(val total: Int, val saved: Int, val played: Int, val temp: Int, val at: Long,
+    val liveTotal: Int = total, val historyTotal: Int = 0, val downloaded: Int = 0) {
     companion object {
         fun from(snapshot: Y115Snapshot): Y115IndexCounts {
             var saved = 0
@@ -12,7 +13,10 @@ internal data class Y115IndexCounts(val total: Int, val saved: Int, val played: 
                 if ("played" in locations) played++
                 if ("temp" in locations) temp++
             }
-            return Y115IndexCounts(snapshot.entries.size,saved,played,temp,snapshot.syncedAt)
+            val history = snapshot.historyEntries
+            val all = snapshot.entries.keys + history.keys
+            return Y115IndexCounts(all.size,saved,played,temp,snapshot.syncedAt,
+                snapshot.entries.size,history.size,history.values.count { "downloaded" in it })
         }
     }
 }
