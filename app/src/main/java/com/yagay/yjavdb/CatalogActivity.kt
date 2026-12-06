@@ -166,10 +166,30 @@ class CatalogActivity : ComponentActivity() {
                 var webAddress by ui.webAddress
                 var showMagnets by ui.showMagnets
                 var selectedMagnet by remember(page.url, selected?.url) { mutableStateOf<Magnet?>(null) }
-                var openError by remember(page.url, selected?.url) { mutableStateOf(false) }
-                fun selectMagnet(magnet: Magnet) {
+                fun openMagnet(magnet: Magnet) {
                     diagnostics.event("resource_select")
-                    openError = false
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    }
+                    try {
+                        // No package restriction or custom chooser: Android resolves the target,
+                        // respecting the user's default handler and showing its resolver if needed.
+                        startActivity(intent)
+                        diagnostics.event("resource_open_external")
+                        selectedMagnet = null
+                        showMagnets = false
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        diagnostics.event("resource_open_failed")
+                        android.widget.Toast.makeText(this@CatalogActivity,
+                            "没有可打开磁力的应用，长按链接可复制", android.widget.Toast.LENGTH_LONG).show()
+                    } catch (_: SecurityException) {
+                        diagnostics.event("resource_open_failed")
+                        android.widget.Toast.makeText(this@CatalogActivity,
+                            "无法打开磁力链接，长按链接可复制", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                fun magnetOptions(magnet: Magnet) {
+                    diagnostics.event("resource_long_press")
                     selectedMagnet = magnet
                 }
                 var showFilters by ui.showFilters
@@ -378,7 +398,8 @@ class CatalogActivity : ComponentActivity() {
                                     repository.toggleBookmark(movie.url, info?.title ?: movie.title, movie)
                                 },
                                 onMagnets = { showMagnets = true },
-                                onMagnet = ::selectMagnet,
+                                onMagnet = ::openMagnet,
+                                onMagnetLongPress = ::magnetOptions,
                                 onWebsite = { url -> if (valid(url)) openWeb(url) },
                                 onCategory = { url -> openCategory(url) },
                                 onRelated = { card -> openMovie(card) }
@@ -458,7 +479,7 @@ class CatalogActivity : ComponentActivity() {
                             }
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(magnets, key = { it.uri }) { magnet ->
-                                    MagnetResourceRow(magnet, resourceState.flags(magnet), onClick = { selectMagnet(magnet) })
+                                    MagnetResourceRow(magnet, resourceState.flags(magnet), onClick = { openMagnet(magnet) }, onLongClick = { magnetOptions(magnet) })
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
@@ -474,39 +495,11 @@ class CatalogActivity : ComponentActivity() {
                                     Text(MagnetTools.displayName(magnet), maxLines = 4)
                                     ResourceBadges(resourceState.flags(magnet))
                                     TextButton(onClick = { repository.saveMagnet(magnet) }) { Text("收藏链接") }
-                                    if (link115) TextButton(onClick = {
-                                        val target = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {
-                                            setPackage(Y115Mirror.PACKAGE)
-                                            addCategory(Intent.CATEGORY_BROWSABLE)
-                                        }
-                                        try {
-                                            startActivity(target)
-                                            diagnostics.event("resource_open_115")
-                                            selectedMagnet = null
-                                            showMagnets = false
-                                        } catch (_: android.content.ActivityNotFoundException) { diagnostics.event("resource_open_failed"); openError = true }
-                                    }) { Text("使用 Y115 打开") }
-                                    if (openError) Text(
-                                        "未找到能够打开磁力链接的应用，请先安装支持磁力链接的客户端，或复制链接。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error)
+
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {
-                                        addCategory(Intent.CATEGORY_BROWSABLE)
-                                    }
-                                    try {
-                                        startActivity(intent)
-                                        diagnostics.event("resource_open_external")
-                                        selectedMagnet = null
-                                        showMagnets = false
-                                    } catch (_: android.content.ActivityNotFoundException) {
-                                        diagnostics.event("resource_open_failed")
-                                        openError = true
-                                    }
-                                }) { Text("打开") }
+                                TextButton(onClick = { openMagnet(magnet) }) { Text("打开") }
                             },
                             dismissButton = {
                                 TextButton(onClick = {

@@ -34,7 +34,7 @@ fun FullDetailScreen(
     movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>, magnetsLoading: Boolean,
     detailStatus: String, onRetry: () -> Unit,
     bookmarked: Boolean, userAgent: String,
-    onBookmark: () -> Unit, onMagnets: () -> Unit, onMagnet: (Magnet) -> Unit, onWebsite: (String) -> Unit,
+    onBookmark: () -> Unit, onMagnets: () -> Unit, onMagnet: (Magnet) -> Unit, onMagnetLongPress: (Magnet) -> Unit, onWebsite: (String) -> Unit,
     onCategory: (String) -> Unit, onRelated: (MovieCard) -> Unit,
 ) {
     val context = LocalContext.current
@@ -185,7 +185,8 @@ fun FullDetailScreen(
             }
         }
         items(magnetRows.visible(magnetsExpanded), key = { "detail-magnet:" + it.uri }) { magnet ->
-            MagnetResourceRow(magnet, resources.flags(magnet), onClick = { onMagnet(magnet) })
+            MagnetResourceRow(magnet, resources.flags(magnet), onClick = { onMagnet(magnet) },
+                onLongClick = { onMagnetLongPress(magnet) })
         }
         if (magnetRows.additional.isNotEmpty()) {
             item(key = "detail-magnets-expand") {
