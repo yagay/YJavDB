@@ -53,7 +53,8 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         }
         item {
             SettingsSection("Y115 联动", openSection == "link", { openSection = if (openSection == "link") "" else "link" }) {
-                Y115SettingsPanel(linked, onLinkUpdate, onLinkRefresh)
+                val counts = remember(db.works, db.ownedEvidence) { Y115MatchCounts.from(db.works, db.ownedEvidence) }
+                Y115SettingsPanel(linked, counts, onLinkUpdate, onLinkRefresh)
             }
         }
         item {

@@ -32,11 +32,26 @@ internal fun SavedPageRow(page: Page, userAgent: String, onOpen: () -> Unit) {
         modifier = Modifier.clickable(onClick = onOpen))
 }
 @Composable
-internal fun Y115SettingsPanel(state: LinkState, update: (LinkSettings) -> Unit, refresh: () -> Unit) {
+internal fun Y115SettingsPanel(state: LinkState, counts: Y115MatchCounts, update: (LinkSettings) -> Unit, refresh: () -> Unit) {
     val settings = state.settings
     ListItem(headlineContent = { Text("Y115 联动") },
         supportingContent = { Text(if (state.syncing) "正在同步" else state.mirror.message) },
         trailingContent = { Switch(settings.enabled, { update(settings.copy(enabled = it)) }) })
+    val index = state.indexCounts
+    ListItem(headlineContent = { Text("Y115 已同步索引") },
+        supportingContent = {
+            Text(if (index == null) "尚未成功同步；进入详情页后读取本地索引"
+                else "上次成功同步 · 已保存 ${index.saved} / 已播放 ${index.played} / 临时 ${index.temp}\n分类可能重叠，总数按磁力去重")
+        }, trailingContent = { Text(index?.let { "${it.total} 个" } ?: "—") })
+    ListItem(headlineContent = { Text("YJavDB 已检测") },
+        supportingContent = { Text("累计已读取详情页磁力 · ${counts.scannedHashes} 个去重磁力") },
+        trailingContent = { Text("${counts.scannedWorks} 部") })
+    ListItem(headlineContent = { Text("115 已确认匹配") },
+        supportingContent = { Text("永久历史标记 · ${counts.ownedHashes} 个去重磁力") },
+        trailingContent = { Text("${counts.ownedWorks} 部") })
+    ListItem(headlineContent = { Text("LTX 已确认磁力") },
+        supportingContent = { Text("本地永久记录") }, trailingContent = { Text("${counts.ltxHashes} 个") })
+    HorizontalDivider()
     ListItem(headlineContent = { Text("隐藏 115 已有资源") },
         trailingContent = { Switch(settings.hideOwned, { update(settings.copy(hideOwned = it)) }, enabled = settings.enabled) })
     Text("计入已有状态", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = CatalogStyle.pagePadding, top = CatalogStyle.gridPadding))
