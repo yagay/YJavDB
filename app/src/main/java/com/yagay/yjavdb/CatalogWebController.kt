@@ -142,6 +142,12 @@ internal class CatalogWebController(
         reload()
     }
     fun pauseParsing() { activeTarget = null; invalidate() }
+    /** A return to local collections must not keep an unfinished detail request alive. */
+    fun abandonNavigation() {
+        activeTarget=null;invalidate();failed=true
+        if(!rendererLost&&!destroyed)webView.stopLoading()
+        model.abandon()
+    }
     fun poll() { if (isHomeList(model.state.value.url)) parse(false) }
     private fun hydrate() {
         hydration?.cancel()

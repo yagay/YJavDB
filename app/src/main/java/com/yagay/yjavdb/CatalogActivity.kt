@@ -215,6 +215,7 @@ class CatalogActivity : ComponentActivity() {
                 var pendingNextRoute by remember { mutableStateOf<String?>(null) }
                 var nextPageError by remember { mutableStateOf<String?>(null) }
                 var savedAnchor by remember { mutableStateOf<String?>(null) }
+                var historyAnchor by remember { mutableStateOf<String?>(null) }
                 fun clearSequence(){detailSequence=null;pendingNextRoute=null;nextPageError=null}
                 var webDetail by ui.webDetail
                 var webMode by ui.webMode
@@ -405,9 +406,8 @@ class CatalogActivity : ComponentActivity() {
                         browseResume.rememberRoute(entry.route)
                         openSite(entry.route)
                     }else{
-                        savedAnchor=movie.url
-                        web.pauseParsing()
-                        browser.stopLoading()
+                        if(sequence.originTab==PageTab.SAVED)savedAnchor=movie.url else historyAnchor=movie.url
+                        web.abandonNavigation()
                     }
                     return true
                 }
@@ -511,6 +511,8 @@ class CatalogActivity : ComponentActivity() {
                         if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
                             CatalogBottomBar(tab) { item ->
                                 clearSequence()
+                                if(item!=PageTab.SAVED)savedAnchor=null
+                                if(item!=PageTab.MINE)historyAnchor=null
                                 ui.selectTab(item)
                                 when (item) {
                                     PageTab.HOME -> openDefaultHome()
@@ -638,7 +640,7 @@ class CatalogActivity : ComponentActivity() {
                                     swipeDetails = swipeDetails, crossPageDetails = crossPageDetails,
                                     onSwipeDetails = { value -> swipeDetails=value;listPrefs.edit().putBoolean("detail_swipe",value).apply() },
                                     onCrossPageDetails = { value -> crossPageDetails=value;listPrefs.edit().putBoolean("detail_cross_page",value).apply() },
-                                    historyAnchor = savedAnchor,
+                                    historyAnchor = historyAnchor,
                                     visitedStyle = visitedStyle, visitedOpacity = visitedOpacity,
                                     onVisitedStyle = { value -> visitedStyle = value; listPrefs.edit().putBoolean("visited_style",value).apply() },
                                     onVisitedOpacity = { value -> visitedOpacity = value; listPrefs.edit().putInt("visited_opacity",value).apply() },

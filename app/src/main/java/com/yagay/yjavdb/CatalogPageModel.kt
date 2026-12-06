@@ -44,6 +44,10 @@ internal class CatalogPageModel : ViewModel() {
         if (mutable.value.url != url) start(url, mode)
         mutable.value = mutable.value.copy(loading = false, canGoBack = back, canGoForward = forward)
     }
+    fun abandon() {
+        val current=mutable.value
+        if(current.loading) mutable.value=current.copy(loading=false,snapshot=null,error=null,stale=false)
+    }
     fun history(back: Boolean, forward: Boolean) {
         mutable.value = mutable.value.copy(canGoBack = back, canGoForward = forward)
     }
