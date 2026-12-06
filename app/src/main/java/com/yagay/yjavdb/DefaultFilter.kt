@@ -36,7 +36,18 @@ internal data class DefaultFilter(val url: String, val label: String) {
             return DefaultFilter(target,label)
         }
 
-        fun startupRoute(incoming: String?, restored: String?, saved: DefaultFilter?): String =
-            incoming?.takeIf(::valid) ?: restored?.takeIf(::valid) ?: saved?.url?.let(::normalize) ?: SITE
+        fun homeRoute(saved: DefaultFilter?): String = saved?.url?.let(::normalize) ?: SITE
+
+        // Only a retained in-process ViewModel signifies a configuration recreation.
+        // A cold process/task restoration must not override the explicitly saved filter.
+        fun startupRoute(incoming: String?, restored: String?, saved: DefaultFilter?, retained: Boolean = false): String =
+            incoming?.takeIf(::valid) ?: (if (retained) restored?.takeIf(::valid) else null)
+                ?: saved?.url?.let(::normalize) ?: restored?.takeIf(::valid) ?: SITE
+
+        fun sameDestination(first: String, second: String): Boolean {
+            val a = normalize(first) ?: return false
+            val b = normalize(second) ?: return false
+            return a == b
+        }
     }
 }

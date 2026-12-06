@@ -21,7 +21,12 @@ class DefaultFilterTest {
         val saved = DefaultFilter.restore("https://javdb.com/tags?t=1","标签")!!
         assertEquals(saved.url,DefaultFilter.startupRoute(null,null,saved))
         assertEquals("https://javdb.com/v/abc",DefaultFilter.startupRoute("https://javdb.com/v/abc",SITE,saved))
-        assertEquals(SITE,DefaultFilter.startupRoute(null,SITE,saved))
+        assertEquals(saved.url,DefaultFilter.startupRoute(null,SITE,saved))
+        assertEquals(SITE,DefaultFilter.startupRoute(null,SITE,saved,retained = true))
+        assertEquals(saved.url,DefaultFilter.homeRoute(saved))
+        assertTrue(DefaultFilter.sameDestination(saved.url + "&page=3",saved.url))
+        assertFalse(DefaultFilter.sameDestination(SITE,saved.url))
+        assertEquals(SITE,DefaultFilter.homeRoute(null))
         assertEquals(SITE,DefaultFilter.startupRoute(null,null,null))
     }
 }

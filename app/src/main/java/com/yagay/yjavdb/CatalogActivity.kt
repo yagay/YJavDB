@@ -61,7 +61,12 @@ class CatalogActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        receiveLink(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            val prefs = getSharedPreferences("startup_filter", MODE_PRIVATE)
+            val filter = DefaultFilter.restore(prefs.getString("url",null),prefs.getString("label",null))
+            // A launcher re-entry may reuse the singleTop Activity instead of onCreate.
+            if (filter != null) incomingLink = (++linkSequence) to filter.url
+        } else receiveLink(intent)
     }
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,11 +79,18 @@ class CatalogActivity : ComponentActivity() {
         val savedFilter = mutableStateOf(DefaultFilter.restore(
             startupPrefs.getString("url", null), startupPrefs.getString("label", null)))
         fun saveDefaultFilter(value: DefaultFilter?) {
-            savedFilter.value = value
             val editor = startupPrefs.edit()
-            if (value == null) editor.clear()
+            if (value == null) editor.remove("url").remove("label")
             else editor.putString("url", value.url).putString("label", value.label)
-            editor.apply()
+            // A user explicitly requesting persistence must see only a committed result.
+            val written = editor.commit()
+            val verified = DefaultFilter.restore(startupPrefs.getString("url",null),startupPrefs.getString("label",null))
+            val success = written && verified == value
+            if (success) savedFilter.value = verified
+            logs?.event("default_filter_save","success" to success.asLog(),"configured" to (value != null).asLog())
+            android.widget.Toast.makeText(this,
+                if (!success) "默认筛选保存失败，请重试" else if (value == null) "已取消默认筛选" else "默认筛选已保存",
+                android.widget.Toast.LENGTH_SHORT).show()
         }
         val diagnostics = CatalogDiagnostics.get(this)
         logs = diagnostics
@@ -86,6 +98,7 @@ class CatalogActivity : ComponentActivity() {
         accountSession = session
         diagnostics.event("app_create", "restored" to (savedInstanceState != null).asLog(), "sdk" to android.os.Build.VERSION.SDK_INT)
         val model = ViewModelProvider(this)[CatalogPageModel::class.java]
+        val retained = model.retainedInProcess()
         model.initialize(this, listPrefs.getBoolean("mobile_page", false))
         val repository = CatalogDataRepository(this, lifecycleScope, diagnostics)
         val preview = ResourcePreviewController(this, lifecycle, lifecycleScope, session, repository, diagnostics)
@@ -116,10 +129,13 @@ class CatalogActivity : ComponentActivity() {
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value })
         fun exportStructureReport() = reports.export()
         val initialRoute = DefaultFilter.startupRoute(incomingLink?.second,
-            savedInstanceState?.getString("catalog_route"), savedFilter.value)
+            savedInstanceState?.getString("catalog_route"), savedFilter.value, retained)
+        val applyingDefault = !retained && incomingLink == null && savedFilter.value?.url == initialRoute
+        // The cold start has already consumed the initial deep link; don't replay it in Compose.
+        incomingLink = null
         web.open(initialRoute)
         diagnostics.event("startup_filter", "configured" to (savedFilter.value != null).asLog(),
-            "applied" to (initialRoute == savedFilter.value?.url && incomingLink == null && savedInstanceState == null).asLog())
+            "applied" to applyingDefault.asLog(), "retained" to retained.asLog())
         fun openSite(url: String) { if (valid(url)) web.open(url) }
         fun openLogin() {
             if (!loginMode.value) {
@@ -214,9 +230,39 @@ class CatalogActivity : ComponentActivity() {
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) web.poll()
                     }
                 }
-                fun showNativeRoute(url: String, resetDirectory: Boolean = false) {
+                fun showNativeRoute(url: String, resetDirectory: Boolean = false, defaultResults: Boolean = false) {
                     val decision = resolveNativeRoute(url, tab, showDirectory, selected, page.snapshot?.details, resetDirectory)
-                    ui.applyRoute(decision)
+                    ui.applyRoute(if (defaultResults) decision.copy(showDirectory = false) else decision)
+                }
+                fun openDefaultHome() {
+                    val target = DefaultFilter.homeRoute(savedFilter.value)
+                    ui.enterNative()
+                    showNativeRoute(target, resetDirectory = true, defaultResults = savedFilter.value != null)
+                    diagnostics.event("default_filter_home","configured" to (savedFilter.value != null).asLog())
+                    if (model.state.value.url != target || browser.url != target || model.state.value.error != null)
+                        openSite(target)
+                }
+                LaunchedEffect(Unit) {
+                    if (applyingDefault) {
+                        ui.enterNative()
+                        showNativeRoute(initialRoute, resetDirectory = true, defaultResults = true)
+                    } else if (!retained) {
+                        // Hydrate native presentation for cold-start external destinations too.
+                        ui.enterNative()
+                        showNativeRoute(initialRoute, resetDirectory = true)
+                    }
+                }
+                var startupCheck by remember { mutableStateOf(applyingDefault) }
+                LaunchedEffect(page.url, page.loading, page.snapshot, page.error) {
+                    if (startupCheck && !page.loading && (page.snapshot != null || page.error != null)) {
+                        startupCheck = false
+                        val matched = DefaultFilter.sameDestination(page.url, initialRoute)
+                        diagnostics.event("startup_filter_result","routeMatch" to matched.asLog(),
+                            "blocked" to (page.snapshot?.blocked == true).asLog(),
+                            "error" to (page.error != null).asLog())
+                        if (!matched) android.widget.Toast.makeText(this@CatalogActivity,
+                            "默认筛选地址发生跳转，已保留保存的条件",android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
                 fun openCategory(url: String) {
                     diagnostics.event("category_open", "kind" to SitePolicy.kind(url).ordinal)
@@ -273,7 +319,9 @@ class CatalogActivity : ComponentActivity() {
                 fun goBackInSite() {
                     diagnostics.event("navigation_back")
                     if (page.rendererGone) web.reload()
-                    else if (browser.canGoBack()) browser.goBack() else openCategory(SITE)
+                    else if (browser.canGoBack()) browser.goBack()
+                    else if (selected == null && DefaultFilter.sameDestination(page.url, DefaultFilter.homeRoute(savedFilter.value))) finish()
+                    else openDefaultHome()
                 }
                 LaunchedEffect(incomingLink) {
                     incomingLink?.let { (_, url) ->
@@ -282,7 +330,10 @@ class CatalogActivity : ComponentActivity() {
                             preview.accountChanged()
                             loginMode.value = false
                         }
-                        nativePage(url)
+                        val saved = savedFilter.value
+                        if (saved != null && DefaultFilter.sameDestination(url,saved.url)) openDefaultHome()
+                        else nativePage(url)
+                        incomingLink = null
                     }
                 }
                 LaunchedEffect(tab) { diagnostics.event("tab_changed", "tab" to tab.ordinal) }
@@ -300,8 +351,12 @@ class CatalogActivity : ComponentActivity() {
                         showNativeRoute(page.url)
                     }
                 }
+                val defaultRoot = savedFilter.value?.let {
+                    DefaultFilter.sameDestination(page.url,it.url) && !showDirectory &&
+                        tab == resolveNativeRoute(it.url,PageTab.HOME,false,null,null,true).tab
+                } == true
                 BackHandler(page.rendererGone || loginMode.value || webMode || webDetail || selected != null ||
-                    tab != PageTab.HOME || page.canGoBack && page.url != SITE) {
+                    (!defaultRoot && tab != PageTab.HOME) || page.canGoBack && page.url != SITE) {
                     when {
                         page.rendererGone -> web.reload()
                         loginMode.value -> finishLogin()
@@ -310,10 +365,10 @@ class CatalogActivity : ComponentActivity() {
                             else nativePage(browser.url ?: page.url)
                         }
                         selected != null -> goBackInSite()
-                        tab == PageTab.LIST && !showDirectory &&
+                        !defaultRoot && tab == PageTab.LIST && !showDirectory &&
                             Uri.parse(page.url).path?.trimEnd('/') == "/tags" -> showDirectory = true
                         tab == PageTab.SAVED || tab == PageTab.MINE ||
-                            tab == PageTab.LIST && showDirectory -> openCategory(SITE)
+                            tab == PageTab.LIST && showDirectory -> openDefaultHome()
                         else -> goBackInSite()
                     }
                 }
@@ -332,7 +387,7 @@ class CatalogActivity : ComponentActivity() {
                             CatalogBottomBar(tab) { item ->
                                 ui.selectTab(item)
                                 when (item) {
-                                    PageTab.HOME -> openSite(SITE)
+                                    PageTab.HOME -> openDefaultHome()
                                     PageTab.LIST -> { showDirectory = true; openSite(SITE + "tags") }
                                     PageTab.RANK -> { showDirectory = false; openSite(SITE + "rankings") }
                                     else -> Unit
@@ -444,7 +499,7 @@ class CatalogActivity : ComponentActivity() {
                                     preview = preview,
                                     defaultFilter = savedFilter.value,
                                     onClearDefaultFilter = { saveDefaultFilter(null) },
-                                    onOpenDefaultFilter = { filter -> openCategory(filter.url) },
+                                    onOpenDefaultFilter = { _ -> openDefaultHome() },
                                     onMobilePage = { value ->
                                         if (mobilePage != value && !page.loading) {
                                             mobilePage = value

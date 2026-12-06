@@ -45,11 +45,11 @@ private fun DefaultFilterPanel(saved: DefaultFilter?, current: DefaultFilter?, o
         Text("启动默认筛选", style = MaterialTheme.typography.titleSmall)
         Text(saved?.let { "已保存：${it.label}" } ?: "未设置，下次启动进入首页",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (current != null && current.url == saved?.url)
+        if (current != null && saved != null && DefaultFilter.sameDestination(current.url,saved.url))
             Text("当前筛选已设为默认", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { current?.let { onSave(it) } },
-                enabled = current != null && current.url != saved?.url, modifier = Modifier.weight(1f)) {
+                enabled = current != null && (saved == null || !DefaultFilter.sameDestination(current.url,saved.url)), modifier = Modifier.weight(1f)) {
                 Text("将当前筛选设为默认")
             }
             if (saved != null) TextButton(onClick = { onSave(null) }) { Text("取消默认") }

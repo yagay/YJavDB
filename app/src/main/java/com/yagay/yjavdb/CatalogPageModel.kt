@@ -26,6 +26,7 @@ internal class CatalogPageModel : ViewModel() {
     val state = mutable.asStateFlow()
     private var mode = false
     private var navigationLoaded = false
+    fun retainedInProcess(): Boolean = navigationLoaded
     fun initialize(context: Context, mobile: Boolean) {
         if (navigationLoaded) return
         navigationLoaded = true
