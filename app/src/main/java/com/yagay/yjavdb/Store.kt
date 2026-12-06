@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -18,6 +18,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
         upgradeTo4(db)
         upgradeTo5(db)
         upgradeTo6(db)
+        upgradeTo7(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
@@ -25,6 +26,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
         if (oldVersion < 4) upgradeTo4(db)
         if (oldVersion < 5) upgradeTo5(db)
         if (oldVersion < 6) upgradeTo6(db)
+        if (oldVersion < 7) upgradeTo7(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -45,6 +47,23 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
     }
     private fun upgradeTo6(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS owned_evidence(hash TEXT NOT NULL, location TEXT NOT NULL, confirmed INTEGER NOT NULL, PRIMARY KEY(hash,location))")
+    }
+    /** Permanent detail visits are independent of the ordinary history log. */
+    private fun upgradeTo7(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS visited_work(work_key TEXT PRIMARY KEY NOT NULL, first_visited INTEGER NOT NULL)")
+        val hasHistory = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history'",null)
+            .use { it.moveToFirst() }
+        if (!hasHistory) return
+        db.rawQuery("SELECT url,visited FROM history ORDER BY visited ASC",null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val key = workKey(cursor.getString(0)) ?: continue
+                insertVisited(db,key,cursor.getLong(1))
+            }
+        }
+    }
+    private fun insertVisited(db: SQLiteDatabase,key: String,at: Long) {
+        val values = ContentValues().apply { put("work_key",key); put("first_visited",at) }
+        db.insertWithOnConflict("visited_work",null,values,SQLiteDatabase.CONFLICT_IGNORE)
     }
     internal fun loadOwnedEvidence(): Map<String, Set<String>> {
         val entries = linkedMapOf<String,MutableSet<String>>()
@@ -158,13 +177,22 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
         val v = ContentValues().apply { put(urlColumn, url); put("title", title.take(300)); put(timeColumn, System.currentTimeMillis()) }
         writableDatabase.insertWithOnConflict(table, null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
-    fun history(url: String, title: String) = put("history", "url", url, title, "visited")
+    fun history(url: String, title: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Commit the permanent mark and the ordinary history entry together.
+            workKey(url)?.let { insertVisited(db,it,System.currentTimeMillis()) }
+            put("history", "url", url, title, "visited")
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
     fun bookmark(url: String, title: String) = put("bookmarks", "url", url, title, "added")
     fun hasBookmark(url: String): Boolean = readableDatabase.rawQuery("SELECT 1 FROM bookmarks WHERE url=?", arrayOf(url)).use { it.moveToFirst() }
     fun removeBookmark(url: String) { writableDatabase.delete("bookmarks", "url=?", arrayOf(url)) }
-    /** All successfully visited detail URLs, independent of the 500-row history UI. */
-    internal fun visitedWorks(): Set<String> = readableDatabase.rawQuery("SELECT url FROM history",null).use { cursor ->
-        buildSet { while (cursor.moveToNext()) workKey(cursor.getString(0))?.let { add(it) } }
+    /** No TTL, pruning or dependence on the ordinary history table. */
+    internal fun visitedWorks(): Set<String> = readableDatabase.rawQuery("SELECT work_key FROM visited_work",null).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
     fun removeHistory() { writableDatabase.delete("history", null, null) }
     fun removeMagnets() { writableDatabase.delete("magnets", null, null) }

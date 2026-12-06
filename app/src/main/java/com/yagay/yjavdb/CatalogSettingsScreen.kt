@@ -86,7 +86,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                     Slider(value = visitedOpacity.toFloat(),onValueChange = { onVisitedOpacity(it.toInt()) },
                         valueRange = 30f..100f,steps = 13)
                 }
-                Text("已浏览记录：${db.visitedWorks.size} 部",Modifier.padding(horizontal = 16.dp),style = MaterialTheme.typography.bodySmall)
+                Text("永久已浏览记录：${db.visitedWorks.size} 部 · 清除历史或缓存不影响标记",Modifier.padding(horizontal = 16.dp),style = MaterialTheme.typography.bodySmall)
             }
         }
         item {

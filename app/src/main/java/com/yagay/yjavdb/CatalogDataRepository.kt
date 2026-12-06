@@ -54,6 +54,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             val previous = mutable.value
             mutable.value = previous.copy(history = store.pages("history"),
                 visitedWorks = if (key == null || key in previous.visitedWorks) previous.visitedWorks else previous.visitedWorks + key)
+            if (key != null && key !in previous.visitedWorks) diagnostics.event("visited_work_saved")
         }
     }
     fun toggleBookmark(url: String, title: String, card: MovieCard? = null) = work("bookmark") {

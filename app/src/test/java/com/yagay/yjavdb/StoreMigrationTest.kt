@@ -44,9 +44,10 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(6,store.writableDatabase.version)
+            assertEquals(7,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
+            assertEquals(setOf("/v/example"),store.visitedWorks())
             assertEquals("sample",store.magnets().single().label)
             store.rememberMetadata(MovieCard(url,"saved","CODE","https://example.org/cover.jpg"))
             assertEquals("CODE",store.pages("bookmarks").single().code)
@@ -83,7 +84,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(6,store.writableDatabase.version)
+            assertEquals(7,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
         }
@@ -98,7 +99,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 3
         }
         Store(context).use { store ->
-            assertEquals(6,store.writableDatabase.version)
+            assertEquals(7,store.writableDatabase.version)
             store.pruneObservations(now)
             assertEquals(setOf("/v/recent"),store.loadObservations().keys)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
@@ -111,7 +112,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 5
         }
         Store(context).use { store ->
-            assertEquals(6,store.writableDatabase.version)
+            assertEquals(7,store.writableDatabase.version)
             store.writeOwnedEvidence(mapOf(hash to setOf("saved")))
             store.writeOwnedEvidence(mapOf(hash to setOf("played","invalid")))
             store.recordObservation("/v/example",ResourceObservation(1000,true))
@@ -142,6 +143,29 @@ class StoreMigrationTest {
             assertEquals(1f,appearance.imageAlpha("https://javdb.com/v/new"),0f)
         }
     }
+    @Test fun upgradeFromSixMigratesAllHistoryAndMarksSurviveHistoryDeletion() {
+        Store(context).use { store ->
+            store.writableDatabase.execSQL("DROP TABLE visited_work")
+            store.writableDatabase.version = 6
+            store.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf(url,"old",1L))
+            store.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf(url+"?page=1","same",2L))
+            store.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf("https://javdb.com/tags","list",3L))
+        }
+        Store(context).use { store ->
+            assertEquals(7,store.writableDatabase.version)
+            assertEquals(setOf("/v/example"),store.visitedWorks())
+            store.history("https://javdb.com/v/new","new")
+            store.history("https://javdb.com/v/new","again")
+            store.removeHistory()
+            store.clearObservations()
+            store.pruneObservations(System.currentTimeMillis())
+            assertTrue(store.pages("history").isEmpty())
+        }
+        Store(context).use { store ->
+            assertEquals(setOf("/v/example","/v/new"),store.visitedWorks())
+            assertTrue(VisitedAppearance(store.visitedWorks()).visited(url))
+        }
+    }
     @Test fun upgradeFromFourKeepsSavedNamesAndMetadata() {
         val old = object : SQLiteOpenHelper(context,"catalog.db",null,4) {
             override fun onCreate(db: SQLiteDatabase) {
@@ -153,7 +177,7 @@ class StoreMigrationTest {
         old.writableDatabase.execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)",arrayOf(uri,"copy","1 MB",url,1))
         old.close()
         Store(context).use { store ->
-            assertEquals(6,store.writableDatabase.version)
+            assertEquals(7,store.writableDatabase.version)
             assertEquals("Sample File",MagnetTools.displayName(store.magnets().single()))
             store.saveMagnet(Magnet(uri,"LTX","1 MB",url,"Sample File"))
             assertEquals("Sample File",store.magnets().single().name)
