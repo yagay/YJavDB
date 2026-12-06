@@ -39,9 +39,11 @@
     const valueNode = node.querySelector('.value, .panel-value');
     let value = clean(valueNode?.textContent);
     if (!value && label) {
-      const clone = node.cloneNode(true);
-      clone.querySelectorAll('strong, .label, .panel-label, script, style').forEach(n => n.remove());
-      value = clean(clone.textContent);
+      const clone = node.cloneNode?.(true);
+      if (clone) {
+        clone.querySelectorAll('strong, .label, .panel-label, script, style').forEach(n => n.remove());
+        value = clean(clone.textContent);
+      } else value = clean(node.textContent).replace(clean(strong?.textContent), '').replace(/^[:：]\s*/, '');
     }
     if (label && value && !fields[label]) fields[label] = value.slice(0, 320);
     const raw = clean(node.textContent);
@@ -88,7 +90,8 @@
   };
   const roots = Array.from(new Set([get('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info'),
     ...all('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info')].filter(Boolean)));
-  roots.forEach(root => root.querySelectorAll('a[href]').forEach(a => {
+  try {
+  roots.forEach(root => Array.from(root.querySelectorAll?.('a[href]') || []).forEach(a => {
     if (!a.closest?.('header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations') &&
         tagRoute(a.getAttribute('href'))) addTag(a.textContent || a.getAttribute('title'));
   }));
@@ -102,6 +105,7 @@
     if (chips.length) chips.forEach(chip => addTag(chip.textContent));
     else clean(value?.textContent || fields[label]).split(/[、，,；;|]+/).forEach(addTag);
   });
+  } catch (_) { /* Tag extraction is optional; keep all other metadata. */ }
   return JSON.stringify({
     url: location.href,
     title: title.slice(0, 300),
@@ -109,7 +113,8 @@
     description: description.slice(0, 1200),
     cover, excerpt,
     releaseDate: field('日期', '發行日期', '发行日期', 'date'),
-    studio: field('片商', '發行商', '发行商', '製作商', '制作商', 'studio', 'publisher'),
+    studio: field('片商', '製作商', '制作商', 'studio', 'maker'),
+    publisher: field('發行商', '发行商', 'publisher', 'distributor'),
     actors: field('演員', '演员', 'actor', 'actors', 'star'),
     duration: field('時長', '时长', '長度', '长度', 'duration'),
     director: field('導演', '导演', 'director'),

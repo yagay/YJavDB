@@ -275,6 +275,18 @@ assert.deepEqual(queryExtra.sections.find(s=>s.title==='标签').links.map(x=>x.
 const queryDetails=run('extract_details.js',queryTagDoc);
 assert.deepEqual(queryDetails.tags,['Current tag','Query tag','Plain A','Plain B']);
 console.log('PASS: query-route detail tags, multiple metadata panels, plain tags and unrelated link exclusion');
+const preservedBlock={textContent:'演員：Example Actor',querySelector:sel=>
+  sel==='strong, .label, .panel-label'?{textContent:'演員:'}:sel==='.value, .panel-value'?{textContent:'Example Actor'}:null};
+const brokenTagPanel={querySelectorAll:()=>{throw new Error('tag DOM unavailable')}};
+const partialTagDoc={...queryTagDoc,querySelectorAll:sel=>{
+  if(sel==='.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info')return [brokenTagPanel];
+  if(sel.startsWith('.movie-panel-info .panel-block'))return [preservedBlock];
+  return [];
+}};
+assert.equal(run('extract_details.js',partialTagDoc).actors,'Example Actor');
+const partialExtra=run('extract_detail_extras.js',partialTagDoc);
+assert.equal(partialExtra.sections.find(s=>s.title==='演员').links[0].title,'Current actor');
+console.log('PASS: tag failures do not erase existing detail metadata');
 
 
 // Actual /tags category groups use a selected .tag with delete button. The

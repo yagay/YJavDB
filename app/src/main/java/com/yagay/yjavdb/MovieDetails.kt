@@ -16,7 +16,8 @@ data class MovieDetails(
     val duration: String = "",
     val director: String = "",
     val series: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val publisher: String = ""
 ) {
     companion object {
         fun parse(json: String): MovieDetails {
@@ -31,7 +32,7 @@ data class MovieDetails(
                 v.optString("director").take(260), v.optString("series").take(260),
                 (0 until (array?.length() ?: 0).coerceAtMost(80)).mapNotNull { i ->
                     array?.optString(i)?.take(80)?.takeIf { it.isNotBlank() }
-                }
+                }, v.optString("publisher").take(260)
             )
         }
     }

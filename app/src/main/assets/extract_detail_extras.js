@@ -41,9 +41,10 @@
   ];
   rules.forEach(([title, path]) => {
     const links = [];
+    try {
     panels.forEach(panel => {
-      const nodes = new Set(panel.querySelectorAll('a[href]'));
-      if (title === '标签') panel.querySelectorAll('a[data-href], [data-url], [onclick]').forEach(a => nodes.add(a));
+      const nodes = new Set(panel.querySelectorAll?.('a[href]') || []);
+      if (title === '标签') Array.from(panel.querySelectorAll?.('a[data-href], [data-url], [onclick]') || []).forEach(a => nodes.add(a));
       nodes.forEach(a => {
         if (a.closest?.('header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations')) return;
         const raw = rawTarget(a);
@@ -54,6 +55,7 @@
         links.push({title:label, url});
       });
     });
+    } catch (_) { /* A malformed group must not hide other groups or previews. */ }
     if (links.length) sections.push({title, links: links.slice(0,title === '标签' ? 80 : 18)});
   });
   // Preview screenshots must be scoped to genuine sample/still image containers.

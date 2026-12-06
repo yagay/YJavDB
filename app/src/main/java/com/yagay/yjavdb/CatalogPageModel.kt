@@ -75,7 +75,12 @@ internal class CatalogPageModel : ViewModel() {
             return
         } else if (value.usable()) cache.put(key(value.url), Cached(value.copy(elapsedMs = 0), System.currentTimeMillis()))
         // Timing is diagnostic-only; equal DOM content should not recompose the UI.
-        mutable.value = current.copy(snapshot = value.copy(elapsedMs = 0), navigation = merged, stale = false)
+        val previous = current.snapshot?.takeIf { it.url == value.url && !it.blocked && value.kind == PageKind.DETAIL && !value.blocked }
+        val retainedDetail = if (previous != null) value.copy(
+            details = value.details ?: previous.details,
+            extras = value.extras ?: previous.extras
+        ) else value
+        mutable.value = current.copy(snapshot = retainedDetail.copy(elapsedMs = 0), navigation = merged, stale = false)
     }
     fun clear(clearNavigation: Boolean = false) {
         cache.clear()

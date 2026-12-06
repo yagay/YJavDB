@@ -1,12 +1,7 @@
 package com.yagay.yjavdb
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,7 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Uses only metadata and actions present in the currently visited website DOM. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullDetailScreen(
     movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>, magnetsLoading: Boolean,
@@ -38,7 +33,14 @@ fun FullDetailScreen(
     val links = extras?.groups.orEmpty().filter { group ->
         group.title in setOf("演员", "导演", "制作商", "发行商", "系列", "标签")
     }
-    val indexedGroups = links.associateBy { it.title }
+    val indexedGroups = links.groupBy { it.title }.mapValues { (title, groups) ->
+        DetailGroup(title, groups.flatMap { it.links }.distinctBy { it.title to it.url })
+    }.toMutableMap()
+    val linkedTags = indexedGroups["标签"]?.links.orEmpty().filter { valid(it.url) }
+    val tagNames = linkedTags.map { it.title.trim() }.toSet()
+    val plainTags = info?.tags.orEmpty().map { it.trim() }.filter { it.isNotBlank() && it !in tagNames }.distinct()
+    val allTags = linkedTags + plainTags.map { DetailLink(it, "") }
+    if (allTags.isNotEmpty()) indexedGroups["标签"] = DetailGroup("标签", allTags)
     val recommendations = extras?.recommendations.orEmpty()
     val related = extras?.related.orEmpty()
     val imageLinks = extras?.previews.orEmpty()
@@ -77,8 +79,9 @@ fun FullDetailScreen(
                 Triple("演员", info?.actors.orEmpty(), "演员"),
                 Triple("导演", info?.director.orEmpty(), "导演"),
                 Triple("制作商", info?.studio.orEmpty(), "制作商"),
-                Triple("发行商", "", "发行商"),
-                Triple("系列", info?.series.orEmpty(), "系列")
+                Triple("发行商", info?.publisher.orEmpty(), "发行商"),
+                Triple("系列", info?.series.orEmpty(), "系列"),
+                Triple("标签", "", "标签")
             )
             details.forEach { (label, rawValue, groupName) ->
                 val group = indexedGroups[groupName]
@@ -93,7 +96,7 @@ fun FullDetailScreen(
                             style = MaterialTheme.typography.bodySmall)
                         Text(visible, modifier = Modifier.weight(1f).then(
                             if (group != null) Modifier.clickable {
-                                if (group.links.size == 1) onCategory(group.links.first().url)
+                                if (group.links.size == 1 && valid(group.links.first().url)) onCategory(group.links.first().url)
                                 else expandedGroup = group
                             } else Modifier),
                             color = if (group != null) MaterialTheme.colorScheme.primary
@@ -118,29 +121,6 @@ fun FullDetailScreen(
                 Text(detailStatus, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onRetry) { Text("刷新资料") }
-            }
-        }
-        val tagLinks = links.filter { it.title == "标签" }.flatMap { it.links }
-            .filter { valid(it.url) }.distinctBy { it.title to it.url }
-        val linkedNames = tagLinks.map { it.title.trim() }.toSet()
-        val plainTags = info?.tags.orEmpty().map { it.trim() }.filter { it.isNotBlank() && it !in linkedNames }.distinct()
-        if (tagLinks.isNotEmpty() || plainTags.isNotEmpty()) {
-            item(key = "detail-tags") {
-                Text("标签 · " + (tagLinks.size + plainTags.size), style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    tagLinks.forEach { tag ->
-                        AssistChip(onClick = { onCategory(tag.url) },
-                            label = { Text(tag.title, maxLines = 2, overflow = TextOverflow.Ellipsis) })
-                    }
-                    plainTags.forEach { name ->
-                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(name, Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
             }
         }
         if (imageLinks.isNotEmpty()) {
@@ -249,12 +229,12 @@ fun FullDetailScreen(
             title = { Text(group.title) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    items(group.links.distinctBy { it.url }) { link ->
+                    items(group.links.distinctBy { it.title to it.url }) { link ->
                         ListItem(headlineContent = { Text(link.title) },
-                            modifier = Modifier.clickable {
+                            modifier = if (valid(link.url)) Modifier.clickable {
                                 expandedGroup = null
                                 onCategory(link.url)
-                            })
+                            } else Modifier)
                     }
                 }
             },
