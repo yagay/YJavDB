@@ -13,7 +13,8 @@ internal data class CatalogDataState(
     val magnets: List<Magnet> = emptyList(),
     val works: Map<String, WorkEvidence> = emptyMap(),
     val observations: Map<String, ResourceObservation> = emptyMap(),
-    val ownedEvidence: Map<String, Set<String>> = emptyMap()
+    val ownedEvidence: Map<String, Set<String>> = emptyMap(),
+    val visitedWorks: Set<String> = emptySet()
 )
 
 /** Serialize DB operations on IO. No database queries in Compose or WebView callbacks. */
@@ -30,7 +31,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         if (!initialized) {
             migrateWorkEvidence(app, store)
             store.pruneObservations(System.currentTimeMillis())
-            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations(), store.loadOwnedEvidence())
+            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations(), store.loadOwnedEvidence(), store.visitedWorks())
             initialized = true
             diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
         }
@@ -44,12 +45,15 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     }
     fun refresh() = work("refresh") {
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"),
-            history = store.pages("history"), magnets = store.magnets())
+            history = store.pages("history"), magnets = store.magnets(), visitedWorks = store.visitedWorks())
     }
     fun visit(url: String, title: String) = work("visit") {
         if (valid(url)) {
             store.history(url, title)
-            mutable.value = mutable.value.copy(history = store.pages("history"))
+            val key = workKey(url)
+            val previous = mutable.value
+            mutable.value = previous.copy(history = store.pages("history"),
+                visitedWorks = if (key == null || key in previous.visitedWorks) previous.visitedWorks else previous.visitedWorks + key)
         }
     }
     fun toggleBookmark(url: String, title: String, card: MovieCard? = null) = work("bookmark") {

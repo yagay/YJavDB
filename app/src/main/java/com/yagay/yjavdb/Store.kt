@@ -162,6 +162,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6)
     fun bookmark(url: String, title: String) = put("bookmarks", "url", url, title, "added")
     fun hasBookmark(url: String): Boolean = readableDatabase.rawQuery("SELECT 1 FROM bookmarks WHERE url=?", arrayOf(url)).use { it.moveToFirst() }
     fun removeBookmark(url: String) { writableDatabase.delete("bookmarks", "url=?", arrayOf(url)) }
+    /** All successfully visited detail URLs, independent of the 500-row history UI. */
+    internal fun visitedWorks(): Set<String> = readableDatabase.rawQuery("SELECT url FROM history",null).use { cursor ->
+        buildSet { while (cursor.moveToNext()) workKey(cursor.getString(0))?.let { add(it) } }
+    }
     fun removeHistory() { writableDatabase.delete("history", null, null) }
     fun removeMagnets() { writableDatabase.delete("magnets", null, null) }
     fun pages(table: String): List<Page> {

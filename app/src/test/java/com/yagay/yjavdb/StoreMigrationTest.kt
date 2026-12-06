@@ -124,6 +124,24 @@ class StoreMigrationTest {
             assertTrue(store.loadObservations().isEmpty())
         }
     }
+    @Test fun visitedWorksIncludesOlderHistoryAndSurvivesCacheClear() {
+        Store(context).use { store ->
+            for (i in 0..510) store.history("https://javdb.com/v/item$i","visited")
+            store.history("https://javdb.com/tags","category")
+            store.history("https://javdb.com/v/item0?page=1","same")
+            assertEquals(511,store.visitedWorks().size)
+            assertEquals(500,store.pages("history").size)
+            store.clearObservations()
+        }
+        Store(context).use { store ->
+            val appearance=VisitedAppearance(store.visitedWorks())
+            assertTrue(appearance.visited("https://javdb.com/v/item0"))
+            assertEquals(0.65f,appearance.imageAlpha("https://javdb.com/v/item0"),0.001f)
+            assertFalse(appearance.visited("https://javdb.com/tags"))
+            assertFalse(appearance.copy(enabled=false).visited("https://javdb.com/v/item0"))
+            assertEquals(1f,appearance.imageAlpha("https://javdb.com/v/new"),0f)
+        }
+    }
     @Test fun upgradeFromFourKeepsSavedNamesAndMetadata() {
         val old = object : SQLiteOpenHelper(context,"catalog.db",null,4) {
             override fun onCreate(db: SQLiteDatabase) {

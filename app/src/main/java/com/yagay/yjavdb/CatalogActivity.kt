@@ -191,7 +191,11 @@ class CatalogActivity : ComponentActivity() {
                         db.ownedEvidence, link115)
                 }
                 LaunchedEffect(page.url) { if (SitePolicy.kind(page.url) != PageKind.DETAIL) link.leaveDetail() }
-                CompositionLocalProvider(LocalResourceState provides resourceState, LocalCatalogDiagnostics provides diagnostics) {
+                var visitedStyle by remember { mutableStateOf(listPrefs.getBoolean("visited_style",true)) }
+                var visitedOpacity by remember { mutableIntStateOf(listPrefs.getInt("visited_opacity",65).coerceIn(30,100)) }
+                val visitedAppearance = remember(db.visitedWorks,visitedStyle,visitedOpacity) { VisitedAppearance(db.visitedWorks,visitedStyle,visitedOpacity) }
+                CompositionLocalProvider(LocalResourceState provides resourceState, LocalCatalogDiagnostics provides diagnostics,
+                    LocalVisitedAppearance provides visitedAppearance) {
                 val ui = rememberSaveable(saver = CatalogUiState.Saver) { CatalogUiState() }
                 var tab by ui.tab
                 var coverColumns by remember { mutableIntStateOf(listPrefs.getInt("cover_columns", if (listPrefs.getBoolean("large_cover", false)) 1 else 3).coerceIn(1, 3)) }
@@ -524,6 +528,9 @@ class CatalogActivity : ComponentActivity() {
                                 CatalogSettingsScreen(db, linked, mobilePage, page.loading,
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     preview = preview,
+                                    visitedStyle = visitedStyle, visitedOpacity = visitedOpacity,
+                                    onVisitedStyle = { value -> visitedStyle = value; listPrefs.edit().putBoolean("visited_style",value).apply() },
+                                    onVisitedOpacity = { value -> visitedOpacity = value; listPrefs.edit().putInt("visited_opacity",value).apply() },
                                     defaultFilter = savedFilter.value,
                                     resumeBrowsing = resumeBrowsing.value,
                                     onResumeBrowsing = { value ->

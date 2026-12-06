@@ -214,9 +214,9 @@ fun FullDetailScreen(
                             onRelated(MovieCard(suggested.url, suggested.title, "", suggested.cover))
                         }) {
                             CoverImage(suggested.cover, movie.url, userAgent, suggested.title,
-                                Modifier.fillMaxWidth().aspectRatio(0.70f), workUrl = suggested.url)
+                                Modifier.fillMaxWidth().aspectRatio(0.70f), workUrl = suggested.url, dimVisited = true)
                             Spacer(Modifier.height(4.dp))
-                            Text(suggested.title, style = MaterialTheme.typography.labelSmall,
+                            Text(suggested.title, color = visitedTextColor(suggested.url, androidx.compose.ui.graphics.Color.Unspecified), style = MaterialTheme.typography.labelSmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -234,8 +234,8 @@ fun FullDetailScreen(
                             onRelated(MovieCard(movieLink.url, movieLink.title, "", movieLink.cover))
                         }) {
                             CoverImage(movieLink.cover, movie.url, userAgent, movieLink.title,
-                                Modifier.fillMaxWidth().height(168.dp), workUrl = movieLink.url)
-                            Text(movieLink.title, style = MaterialTheme.typography.bodySmall,
+                                Modifier.fillMaxWidth().height(168.dp), workUrl = movieLink.url, dimVisited = true)
+                            Text(movieLink.title, color = visitedTextColor(movieLink.url, androidx.compose.ui.graphics.Color.Unspecified), style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }

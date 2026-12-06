@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -20,7 +21,7 @@ import coil.request.ImageRequest
 
 @Composable
 internal fun CoverImage(url: String, referrer: String, userAgent: String, title: String,
-                       modifier: Modifier = Modifier, onFailure: () -> Unit = {}, workUrl: String? = null) {
+                       modifier: Modifier = Modifier, onFailure: () -> Unit = {}, workUrl: String? = null, dimVisited: Boolean = false) {
     val context = LocalContext.current
     val diagnostics = LocalCatalogDiagnostics.current
     var failed by remember(url, referrer, userAgent) { mutableStateOf(false) }
@@ -34,13 +35,14 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
             .crossfade(false)
             .build()
     }
+    val opacity = if (dimVisited && workUrl != null) LocalVisitedAppearance.current.imageAlpha(workUrl) else 1f
     Box(modifier, contentAlignment = Alignment.Center) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceVariant) {}
         if (request != null) {
             AsyncImage(
                 model = request, contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().alpha(opacity),
                 onError = {
                     if (!failed) { diagnostics?.event("image_failed"); onFailure() }
                     failed = true
@@ -82,15 +84,18 @@ internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier)
 
 @Composable
 internal fun PosterCard(movie: MovieCard, userAgent: String, onImageFailure: () -> Unit, largeCover: Boolean = false, onClick: () -> Unit) {
+    val visited = LocalVisitedAppearance.current.visited(movie.url)
+    val textColor = visitedTextColor(movie.url)
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = if (visited) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant) else CardDefaults.cardColors(),
         shape = RoundedCornerShape(CatalogStyle.cardRadius)) {
         CoverImage(url = movie.cover, referrer = movie.url, userAgent = userAgent,
             title = movie.title, modifier = Modifier.fillMaxWidth().aspectRatio(if (largeCover) 1.45f else 0.70f),
-            onFailure = onImageFailure, workUrl = movie.url)
+            onFailure = onImageFailure, workUrl = movie.url, dimVisited = true)
         Column(Modifier.padding(CatalogStyle.cardTextPadding)) {
             Text(movie.code.ifBlank { "影片" }, fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            Text(movie.title, style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (visited) textColor else Color.Unspecified)
+            Text(movie.title, color = if (visited) textColor else Color.Unspecified, style = MaterialTheme.typography.labelSmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -38,6 +38,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, preview: ResourcePreviewController, onMobilePage: (Boolean) -> Unit,
+    visitedStyle: Boolean, visitedOpacity: Int, onVisitedStyle: (Boolean) -> Unit, onVisitedOpacity: (Int) -> Unit,
     defaultFilter: DefaultFilter?, resumeBrowsing: Boolean, onResumeBrowsing: (Boolean) -> Unit,
     onClearBrowseResume: () -> Unit, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
@@ -73,6 +74,19 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                     supportingContent = { Text(defaultFilter?.label ?: "未设置 · 请在分类与筛选中保存") },
                     modifier = if (defaultFilter != null) Modifier.clickable { onOpenDefaultFilter(defaultFilter) } else Modifier)
                 if (defaultFilter != null) TextButton(onClick = onClearDefaultFilter) { Text("取消默认筛选") }
+            }
+        }
+        item {
+            SettingsSection("浏览外观", openSection == "appearance", { openSection = if (openSection == "appearance") "" else "appearance" }) {
+                ListItem(headlineContent = { Text("已浏览样式") },
+                    supportingContent = { Text("已打开的详情：番号及标题变紫色，封面弱化，资源标记保持原色。") },
+                    trailingContent = { Switch(visitedStyle,onVisitedStyle) })
+                if (visitedStyle) Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("已浏览封面不透明度：$visitedOpacity%")
+                    Slider(value = visitedOpacity.toFloat(),onValueChange = { onVisitedOpacity(it.toInt()) },
+                        valueRange = 30f..100f,steps = 13)
+                }
+                Text("已浏览记录：${db.visitedWorks.size} 部",Modifier.padding(horizontal = 16.dp),style = MaterialTheme.typography.bodySmall)
             }
         }
         item {

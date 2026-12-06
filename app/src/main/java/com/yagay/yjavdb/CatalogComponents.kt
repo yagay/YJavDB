@@ -23,10 +23,14 @@ internal fun CatalogEmptyState(loading: Boolean, error: String?, message: String
 
 @Composable
 internal fun SavedPageRow(page: Page, userAgent: String, onOpen: () -> Unit) {
-    ListItem(headlineContent = { Text(page.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    val visited = LocalVisitedAppearance.current.visited(page.url)
+    val textColor = visitedTextColor(page.url)
+    ListItem(colors = if (visited) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        headlineColor = textColor, supportingColor = textColor) else ListItemDefaults.colors(),
+        headlineContent = { Text(page.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = if (page.code.isNotBlank()) ({ Text(page.code) }) else null,
         leadingContent = if (page.cover.isNotBlank()) ({
-            CoverImage(page.cover, page.url, userAgent, page.title, Modifier.width(54.dp).height(76.dp), workUrl = page.url)
+            CoverImage(page.cover, page.url, userAgent, page.title, Modifier.width(54.dp).height(76.dp), workUrl = page.url, dimVisited = true)
         }) else null,
         trailingContent = if (page.cover.isBlank()) ({ ResourceBadges(LocalResourceState.current.flags(page.url)) }) else null,
         modifier = Modifier.clickable(onClick = onOpen))
