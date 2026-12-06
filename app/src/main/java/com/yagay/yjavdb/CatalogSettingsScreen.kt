@@ -117,7 +117,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         }
         if (openSection == "magnets") items(db.magnets, key = { it.uri }) { item ->
             ListItem(headlineContent = { Text(MagnetTools.displayName(item), maxLines = 2) },
-                supportingContent = { Text(item.size) }, modifier = Modifier.clickable { onCopy(item) })
+                supportingContent = { Text(listOf(item.size,item.date).filter { it.isNotBlank() }.joinToString(" · ")) }, modifier = Modifier.clickable { onCopy(item) })
         }
         item {
             SettingsSection("浏览历史 · " + db.history.size, openSection == "history",

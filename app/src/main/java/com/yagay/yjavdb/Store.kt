@@ -6,9 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
-data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "")
+data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "", val date: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -19,6 +19,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7)
         upgradeTo5(db)
         upgradeTo6(db)
         upgradeTo7(db)
+        upgradeTo8(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
@@ -27,6 +28,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7)
         if (oldVersion < 5) upgradeTo5(db)
         if (oldVersion < 6) upgradeTo6(db)
         if (oldVersion < 7) upgradeTo7(db)
+        if (oldVersion < 8) upgradeTo8(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -60,6 +62,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7)
                 insertVisited(db,key,cursor.getLong(1))
             }
         }
+    }
+    private fun upgradeTo8(db: SQLiteDatabase) {
+        val columns = db.rawQuery("PRAGMA table_info(magnets)",null).use { cursor ->
+            buildSet { while(cursor.moveToNext()) add(cursor.getString(1)) }
+        }
+        if ("source_date" !in columns) db.execSQL("ALTER TABLE magnets ADD COLUMN source_date TEXT NOT NULL DEFAULT ''")
     }
     private fun insertVisited(db: SQLiteDatabase,key: String,at: Long) {
         val values = ContentValues().apply { put("work_key",key); put("first_visited",at) }
@@ -204,7 +212,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7)
         }.let(::metadata)
     }
     fun saveMagnet(item: Magnet) {
+        val sourceDate = MagnetTools.sourceDate(item.date).ifBlank {
+            readableDatabase.rawQuery("SELECT source_date FROM magnets WHERE uri=?",arrayOf(item.uri)).use {
+                if(it.moveToFirst()) it.getString(0).orEmpty() else ""
+            }
+        }
         val cv = ContentValues().apply {
+            put("source_date",sourceDate)
             put("uri", item.uri); put("label", item.label.take(300)); put("size", item.size.take(100));
             put("display_name", MagnetTools.displayNameOrNull(item).orEmpty())
             put("page_url", item.pageUrl); put("added", System.currentTimeMillis())
@@ -212,6 +226,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 7)
         writableDatabase.insertWithOnConflict("magnets", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
     fun magnets(): List<Magnet> = readableDatabase.rawQuery(
-        "SELECT uri,label,size,page_url,display_name FROM magnets ORDER BY added DESC LIMIT 500", null
-    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Magnet(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "", cursor.getString(3) ?: "", cursor.getString(4) ?: "")) } }
+        "SELECT uri,label,size,page_url,display_name,source_date FROM magnets ORDER BY added DESC LIMIT 500", null
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Magnet(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "", cursor.getString(3) ?: "", cursor.getString(4) ?: "", cursor.getString(5) ?: "")) } }
 }

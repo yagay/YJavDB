@@ -139,7 +139,7 @@ internal class PageParserEngine(context: Context, private val diagnostics: Catal
         val rows = parse("magnets") { raw ->
             val array = JSONArray(raw)
             (0 until minOf(array.length(), 300)).mapNotNull { i ->
-                array.optJSONObject(i)?.let { Magnet(it.optString("uri"), it.optString("label"), it.optString("size"), url, it.optString("name")) }
+                array.optJSONObject(i)?.let { Magnet(it.optString("uri"), it.optString("label"), it.optString("size"), url, it.optString("name"), MagnetTools.sourceDate(it.optString("date"))) }
             }.filter { MagnetTools.hash(it.uri) != null }
         }
         return PageSnapshot(url, kind, listing, filters, home, pages, directory, details, extras,

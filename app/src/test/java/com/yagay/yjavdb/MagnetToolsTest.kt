@@ -18,6 +18,14 @@ class MagnetToolsTest {
         assertTrue(result.any { it.size == "1.5 GiB" })
     }
 
+    @Test fun sourceDateIsValidatedAndSurvivesDeduplication() {
+        val first=Magnet("magnet:?xt=urn:btih:$hashA","LTX","")
+        val dated=first.copy(label="ordinary",date="2026/12/6")
+        assertEquals("2026-12-06",MagnetTools.deduplicate(listOf(first,dated)).single().date)
+        assertEquals("",MagnetTools.sourceDate("2026-02-30"))
+        assertEquals("",MagnetTools.sourceDate("file-2026-12-06"))
+        assertEquals("2026-12-06",MagnetTools.sourceDate("2026-12-06T12:30:00Z"))
+    }
     @Test fun `size filter and subtitles work independently`() {
         val one = Magnet("magnet:?xt=urn:btih:$hashA", "高清 中文字幕", "1.5 GiB")
         val two = Magnet("magnet:?xt=urn:btih:$hashB", "普通版", "450 MB")

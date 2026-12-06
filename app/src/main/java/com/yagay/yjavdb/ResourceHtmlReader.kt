@@ -29,7 +29,7 @@ internal object ResourceHtmlParser {
         doc.select(selectors).forEach { node ->
             val uri = attrs.asSequence().map { node.attr(it).trim() }
                 .firstOrNull { MagnetTools.hash(it) != null } ?: return@forEach
-            val row = node.closest("tr, .item, .magnet-name, .panel-block, li, article") ?: node.parent() ?: node
+            val row = node.closest("tr, .item, .panel-block, li, article") ?: node.closest(".magnet-name") ?: node.parent() ?: node
             val hash = MagnetTools.hash(uri)
             val mixed = row.select(selectors).any { item -> attrs.any { attr ->
                 val raw = item.attr(attr).trim()
@@ -40,7 +40,10 @@ internal object ResourceHtmlParser {
                 .firstOrNull { it.isNotBlank() }.orEmpty()
             val label = if (mixed) own else row.selectFirst(".torrent-name,.torrent-title,.magnet-name,.file-name,.filename")?.text()
                 ?.takeIf { it.isNotBlank() } ?: own.ifBlank { info }
-            if (rows.size < 300) rows.add(Magnet(uri,label.ifBlank { "磁力链接" }.take(240),size.find(info)?.value.orEmpty(),url))
+            val date = if(mixed) "" else row.select("time, .date, .time, .magnet-date, .torrent-date, .upload-date, .created-at, [data-date], [data-upload-date]")
+                .asSequence().flatMap { sequenceOf(it.attr("datetime"),it.attr("data-date"),it.attr("data-upload-date"),it.text()) }
+                .map(MagnetTools::sourceDate).firstOrNull { it.isNotBlank() }.orEmpty()
+            if (rows.size < 300) rows.add(Magnet(uri,label.ifBlank { "磁力链接" }.take(240),size.find(info)?.value.orEmpty(),url,date=date))
         }
         if (rows.isEmpty()) return ResourceReadResult.NeedsRendering
         return ResourceReadResult.Success(rows.toList())

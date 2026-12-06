@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -17,7 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Shared row for the native detail section and full resource sheet. */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -34,11 +36,12 @@ internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: ()
         },
         // Keep the exact-link badges beside its metadata, even when the title wraps
         // or the source does not provide a size. Never use the parent work's flags.
-        supportingContent = if (magnet.size.isNotBlank() || flags.ltx || flags.owned) ({
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        supportingContent = if (magnet.size.isNotBlank() || magnet.date.isNotBlank() || flags.ltx || flags.owned) ({
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 ResourceBadges(flags)
                 if (magnet.size.isNotBlank()) Text(magnet.size, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall)
+                if (magnet.date.isNotBlank()) Text(magnet.date, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }) else null,
         trailingContent = {

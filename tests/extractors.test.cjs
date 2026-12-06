@@ -19,6 +19,12 @@ const magnets=run('extract_magnets.js',{
 assert.equal(magnets.length,1);
 assert.equal(magnets[0].size,'1.5 GiB');
 assert.equal(magnets[0].uri,uri);
+const datedMagnet=elem({href:uri},'file 1.5 GiB');
+datedMagnet.closest=()=>({innerText:'file 1.5 GiB 2026-12-06',
+ querySelectorAll:selector=>selector.startsWith('time,')?[{innerText:'2026-12-06',getAttribute:()=>null}]:[datedMagnet]});
+const dated=run('extract_magnets.js',{querySelectorAll:()=>[datedMagnet,elem({href:uri},'LTX')]});
+assert.equal(dated[0].date,'2026-12-06');
+assert.equal(magnets[0].date,'');
 const wrong=run('extract_magnets.js',{querySelectorAll:()=>[elem({href:'javascript:alert(1)'})]});
 assert.equal(wrong.length,0);
 const ed2k=elem({href:'ed2k://file/LTX'},'LTX');

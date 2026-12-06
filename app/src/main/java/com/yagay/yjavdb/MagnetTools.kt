@@ -47,6 +47,11 @@ object MagnetTools {
         }
     fun displayNameOrNull(item: Magnet): String? =
         embeddedName(item.uri) ?: validName(item.name) ?: validName(item.label)
+    /** Source row date only; never substitute a movie release or local save date. */
+    fun sourceDate(raw: String): String {
+        val match = Regex("""^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?(?:$|[T\s])""").find(raw.trim()) ?: return ""
+        return runCatching { java.time.LocalDate.of(match.groupValues[1].toInt(),match.groupValues[2].toInt(),match.groupValues[3].toInt()).toString() }.getOrDefault("")
+    }
     fun displayName(item: Magnet): String = displayNameOrNull(item) ?: "磁力链接"
     fun subtitles(m: Magnet) = subtitlePattern.containsMatchIn(m.label) || subtitlePattern.containsMatchIn(displayName(m))
 
@@ -60,7 +65,8 @@ object MagnetTools {
             // Keep evidence selection independent of the visible name.
             val bestName = entries.mapNotNull(::displayNameOrNull).maxByOrNull { it.length }.orEmpty()
             preferred.copy(name = bestName,
-                size = preferred.size.ifBlank { entries.firstOrNull { it.size.isNotBlank() }?.size.orEmpty() })
+                size = preferred.size.ifBlank { entries.firstOrNull { it.size.isNotBlank() }?.size.orEmpty() },
+                date = sourceDate(preferred.date).ifBlank { entries.firstNotNullOfOrNull { sourceDate(it.date).takeIf(String::isNotBlank) }.orEmpty() })
         }
 
     fun filter(items: List<Magnet>, text: String, subtitlesOnly: Boolean, minMb: Int, maxMb: Int, unknownSize: Boolean): List<Magnet> = items.filter { item ->
