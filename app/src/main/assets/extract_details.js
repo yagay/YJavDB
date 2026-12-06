@@ -83,7 +83,7 @@
       if (!raw || /^#/.test(raw)) return false;
       const u = new URL(raw, location.href);
       return u.protocol === 'https:' && (u.hostname === 'javdb.com' || u.hostname.endsWith('.javdb.com')) &&
-        (/^\\/tags\\/[^/]+/.test(u.pathname) || (/^\\/tags\\/?$/.test(u.pathname) && !!u.search));
+        (/^\/tags\/[^/]+/.test(u.pathname) || (/^\/tags\/?$/.test(u.pathname) && !!u.search));
     } catch (_) { return false; }
   };
   const roots = Array.from(new Set([get('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info'),
