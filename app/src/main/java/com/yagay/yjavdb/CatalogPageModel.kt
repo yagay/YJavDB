@@ -10,7 +10,8 @@ internal data class CatalogPageState(
     val canGoBack: Boolean = false, val canGoForward: Boolean = false,
     val snapshot: PageSnapshot? = null, val error: String? = null,
     val navigation: SiteNavigation? = null, val rendererGone: Boolean = false,
-    val stale: Boolean = false
+    val stale: Boolean = false,
+    val freshSnapshot: Boolean = false
 ) {
     val pageStatus: String get() = error ?: snapshot?.status ?: "正在加载网页"
     val detailStatus: String get() = error ?: snapshot?.let {
@@ -38,7 +39,7 @@ internal class CatalogPageModel : ViewModel() {
     fun start(url: String, mobile: Boolean) {
         mode = mobile
         val cached = cache[key(url)]?.takeIf { System.currentTimeMillis() - it.at in 0..300_000 }?.value
-        mutable.value = mutable.value.copy(url = url, loading = true, error = null, snapshot = cached, rendererGone = false, stale = false)
+        mutable.value = mutable.value.copy(url = url, loading = true, error = null, snapshot = cached, rendererGone = false, stale = false, freshSnapshot = false)
     }
     fun finish(url: String, back: Boolean, forward: Boolean) {
         if (mutable.value.url != url) start(url, mode)
@@ -46,7 +47,7 @@ internal class CatalogPageModel : ViewModel() {
     }
     fun abandon() {
         val current=mutable.value
-        if(current.loading) mutable.value=current.copy(loading=false,snapshot=null,error=null,stale=false)
+        if(current.loading) mutable.value=current.copy(loading=false,snapshot=null,error=null,stale=false,freshSnapshot=false)
     }
     fun history(back: Boolean, forward: Boolean) {
         mutable.value = mutable.value.copy(canGoBack = back, canGoForward = forward)
@@ -60,7 +61,7 @@ internal class CatalogPageModel : ViewModel() {
             }
             if (retained == null) cache.remove(key(url))
             mutable.value = current.copy(loading = false, error = error, snapshot = retained,
-                rendererGone = rendererGone, stale = retained != null)
+                rendererGone = rendererGone, stale = retained != null, freshSnapshot = false)
         }
     }
     fun accept(value: PageSnapshot) {
@@ -71,7 +72,7 @@ internal class CatalogPageModel : ViewModel() {
         if (value.blocked) cache.remove(key(value.url))
         // An extractor failure must not overwrite a previously verified same-route result.
         else if (value.failedExtractors > 0 && !value.usable() && current.snapshot?.usable() == true) {
-            mutable.value = current.copy(stale = true, navigation = merged)
+            mutable.value = current.copy(stale = true, navigation = merged, freshSnapshot = false)
             return
         } else if (value.usable()) cache.put(key(value.url), Cached(value.copy(elapsedMs = 0), System.currentTimeMillis()))
         // Timing is diagnostic-only; equal DOM content should not recompose the UI.
@@ -80,11 +81,11 @@ internal class CatalogPageModel : ViewModel() {
             details = value.details ?: previous.details,
             extras = value.extras ?: previous.extras
         ) else value
-        mutable.value = current.copy(snapshot = retainedDetail.copy(elapsedMs = 0), navigation = merged, stale = false)
+        mutable.value = current.copy(snapshot = retainedDetail.copy(elapsedMs = 0), navigation = merged, stale = false, freshSnapshot = true)
     }
     fun clear(clearNavigation: Boolean = false) {
         cache.clear()
-        mutable.value = mutable.value.copy(snapshot = null, stale = false, navigation = if (clearNavigation) null else mutable.value.navigation)
+        mutable.value = mutable.value.copy(snapshot = null, stale = false, freshSnapshot = false, navigation = if (clearNavigation) null else mutable.value.navigation)
     }
     private fun key(url: String) = "$mode|$url"
 }

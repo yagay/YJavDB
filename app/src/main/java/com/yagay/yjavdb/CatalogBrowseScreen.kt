@@ -22,7 +22,8 @@ import kotlinx.coroutines.launch
 internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirectory: Boolean,
     coverColumns: Int, userAgent: String, visibility: CatalogVisibility,
     positions: CatalogPositionStore, tagPageScroll: LazyListState,
-    filterExpansion: SectionExpansion, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
+    filterExpansion: SectionExpansion, autoSkip: AutoSkipSession?, onStopSkip: () -> Unit, onContinueSkip: () -> Unit,
+    onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
     onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit,
     onBrowseReady: (String) -> Unit) {
@@ -106,6 +107,15 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
             Text("网页 ${allCards.size} 项 · 本地隐藏 ${allCards.size - cards.size} 项",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
+        if (autoSkip != null && (autoSkip.count > 0 || autoSkip.stopped) && (cards.isEmpty() || page.loading)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(autoSkip.message ?: "正在寻找未隐藏的影片 · 已跳过 ${autoSkip.count} 页",
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                if (!autoSkip.stopped) TextButton(onClick = onStopSkip) { Text("停止") }
+                else if (autoSkip.message?.startsWith("已达到") == true || autoSkip.message?.startsWith("已手动") == true)
+                    TextButton(onClick = onContinueSkip) { Text("继续寻找") }
+            }
         }
         val entityEntries = page.snapshot?.directory?.takeIf { it.url == page.url }
             ?.items.orEmpty()

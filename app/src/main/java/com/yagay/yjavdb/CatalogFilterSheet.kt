@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion: SectionExpansion,
     scroll: LazyListState, hideVisited: Boolean, onHideVisited: (Boolean) -> Unit,
+    autoSkipEnabled: Boolean, autoSkipLimit: Int, onAutoSkipEnabled: (Boolean) -> Unit, onAutoSkipLimit: (Int) -> Unit,
     onColumns: (Int) -> Unit, onFilter: (String) -> Unit,
     onWebsite: () -> Unit, defaultFilter: DefaultFilter?, onSaveDefault: (DefaultFilter?) -> Unit,
     onDismiss: () -> Unit) {
@@ -37,6 +38,13 @@ internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion:
                     ListItem(headlineContent = { Text("隐藏已浏览") },
                         supportingContent = { Text("隐藏永久记录中已成功打开过详情的影片，关闭后重新显示。") },
                         trailingContent = { Switch(hideVisited,onHideVisited) })
+                    ListItem(headlineContent = { Text("自动跳过空白页") },
+                        supportingContent = { Text("隐藏已浏览或115已有后，自动查找下一页符合条件的影片。") },
+                        trailingContent = { Switch(autoSkipEnabled,onAutoSkipEnabled) })
+                    if (autoSkipEnabled) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Text("单次自动翻页上限：$autoSkipLimit 页",style=MaterialTheme.typography.bodySmall)
+                        Slider(value=autoSkipLimit.toFloat(),onValueChange={onAutoSkipLimit(it.toInt())},valueRange=1f..20f,steps=18)
+                    }
                 }
                 categoryFilterItems(presentation, onFilter, enabled = !page.loading)
             }

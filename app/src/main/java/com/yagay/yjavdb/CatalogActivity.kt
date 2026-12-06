@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlin.coroutines.resume
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 private val light = lightColorScheme(primary = Color(0xFF4A8C2A), background = Color(0xFFFDFDF8))
 private val dark = darkColorScheme(primary = Color(0xFF7CC24A), background = Color(0xFF121410))
@@ -192,6 +193,8 @@ class CatalogActivity : ComponentActivity() {
                 }
                 LaunchedEffect(page.url) { if (SitePolicy.kind(page.url) != PageKind.DETAIL) link.leaveDetail() }
                 var hideVisited by remember { mutableStateOf(listPrefs.getBoolean("hide_visited",false)) }
+                var autoSkipEnabled by remember { mutableStateOf(listPrefs.getBoolean("auto_skip_hidden",true)) }
+                var autoSkipLimit by remember { mutableIntStateOf(listPrefs.getInt("auto_skip_limit",10).coerceIn(1,20)) }
                 val visibility = remember(hideVisited,db.visitedWorks,hideOwned,resourceState) {
                     CatalogVisibility(hideVisited,db.visitedWorks,hideOwned,resourceState)
                 }
@@ -256,6 +259,49 @@ class CatalogActivity : ComponentActivity() {
                     selectedMagnet = magnet
                 }
                 var showFilters by ui.showFilters
+                var skip by remember { mutableStateOf(AutoSkipSession()) }
+                var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+                DisposableEffect(lifecycle) {
+                    val observer = LifecycleEventObserver { _, _ -> foreground=lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+                    lifecycle.addObserver(observer)
+                    onDispose { lifecycle.removeObserver(observer) }
+                }
+                fun resetSkip(){skip=AutoSkipSession()}
+                fun stopSkip(){skip=skip.stop("已手动停止自动翻页")}
+                fun manualListOpen(url:String){resetSkip();openSite(url)}
+                fun manualRefresh(){resetSkip();web.reload()}
+                LaunchedEffect(hideVisited,hideOwned,autoSkipEnabled,autoSkipLimit){resetSkip()}
+                val skipAllowed=autoSkipEnabled&&(hideVisited||hideOwned)&&selected==null&&!webMode&&!webDetail&&
+                    !loginMode.value&&!showFilters&&!showSiteMenu&&!showMagnets&&foreground&&
+                    tab in setOf(PageTab.HOME,PageTab.LIST,PageTab.RANK)&&!(tab==PageTab.LIST&&showDirectory)
+                LaunchedEffect(skipAllowed,page,visibility,skip,autoSkipLimit) {
+                    if(!skipAllowed||skip.stopped||page.loading)return@LaunchedEffect
+                    if(page.error!=null||page.rendererGone||page.stale||page.snapshot?.blocked==true){
+                        if(skip.count>0)skip=skip.stop("网络或网站异常，已停止自动翻页")
+                        return@LaunchedEffect
+                    }
+                    if(skip.expected!=null&&skip.expected!=page.url){skip=skip.stop("页面地址发生跳转，已停止自动翻页");return@LaunchedEffect}
+                    if(!page.freshSnapshot)return@LaunchedEffect
+                    val snapshot=page.snapshot?.takeIf{it.url==page.url&&!it.blocked}?:return@LaunchedEffect
+                    val listing=snapshot.listing?:return@LaunchedEffect
+                    val all=listing.cards.filter{valid(it.url)}
+                    if(all.isEmpty()){
+                        if(skip.count>0)skip=skip.stop("网站没有返回影片，已停止自动翻页")
+                        return@LaunchedEffect
+                    }
+                    if(visibility.cards(all).isNotEmpty()){
+                        if(skip.count>0)resetSkip()
+                        return@LaunchedEffect
+                    }
+                    val next=skip.advance(page.url,listOf(listing.nextUrl,snapshot.pagination?.next.orEmpty()),autoSkipLimit)
+                    if(next.stopped){skip=next;return@LaunchedEffect}
+                    // Avoid back-to-back requests; cancellation follows UI, route and lifecycle changes.
+                    delay(650)
+                    if(model.state.value.url!=page.url||model.state.value.loading||!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))return@LaunchedEffect
+                    skip=next
+                    diagnostics.event("auto_skip_hidden_page","count" to next.count)
+                    next.expected?.let{openSite(it)}
+                }
                 LaunchedEffect(tab, webMode, selected, loginMode.value, page.url) {
                     if (tab != PageTab.HOME || webMode || selected != null || loginMode.value) return@LaunchedEffect
                     while (true) {
@@ -269,6 +315,7 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun openDefaultHome() {
                     val target = DefaultFilter.homeRoute(savedFilter.value)
+                    resetSkip()
                     clearSequence()
                     ui.enterNative()
                     showNativeRoute(target, resetDirectory = true, defaultResults = savedFilter.value != null)
@@ -301,6 +348,7 @@ class CatalogActivity : ComponentActivity() {
                 fun openCategory(url: String) {
                     diagnostics.event("category_open", "kind" to SitePolicy.kind(url).ordinal)
                     if (!valid(url)) return
+                    resetSkip()
                     clearSequence()
                     ui.enterNative()
                     showNativeRoute(url, resetDirectory = true)
@@ -409,7 +457,7 @@ class CatalogActivity : ComponentActivity() {
                     val sequence=detailSequence?:return false
                     val movie=selected?:return false
                     val entry=sequence.entries.getOrNull(sequence.indexOf(movie.url))?:return false
-                    clearSequence();ui.enterNative();selected=null
+                    resetSkip();clearSequence();ui.enterNative();selected=null
                     tab=sequence.originTab;showDirectory=false
                     if(entry.route!=null){
                         // A just-visited movie can now be filtered out. Anchor to the nearest surviving card.
@@ -444,6 +492,7 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun goBackInSite() {
                     diagnostics.event("navigation_back")
+                    stopSkip()
                     if (page.rendererGone) web.reload()
                     else if (selected!=null&&!webMode&&!webDetail&&returnToSequence()) Unit
                     else if (browser.canGoBack()) browser.goBack()
@@ -454,6 +503,7 @@ class CatalogActivity : ComponentActivity() {
                     launcherEntry?.let { (_, url) ->
                         // Do not reset the scroll or reload when returning to the same visible list.
                         if (!loginMode.value) {
+                            resetSkip()
                             clearSequence()
                             ui.enterNative()
                             showNativeRoute(url, resetDirectory = true, defaultResults = true)
@@ -520,11 +570,12 @@ class CatalogActivity : ComponentActivity() {
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { webDetail = true },
                             onFilter = { showFilters = true }, onSearch = { ui.selectTab(PageTab.SEARCH) },
                             onLogin = ::openLogin, onWeb = { openWeb(page.url) }, onDiagnostics = ::exportStructureReport,
-                            onRefresh = web::reload, onMagnets = { showMagnets = true })
+                            onRefresh = ::manualRefresh, onMagnets = { showMagnets = true })
                     },
                     bottomBar = {
                         if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
                             CatalogBottomBar(tab) { item ->
+                                resetSkip()
                                 clearSequence()
                                 if(item!=PageTab.SAVED)savedAnchor=null
                                 if(item!=PageTab.MINE)historyAnchor=null
@@ -631,12 +682,15 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
                                 visibility, positions, tagPageScroll, filterExpansion,
-                                onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
+                                autoSkip = skip.takeIf { autoSkipEnabled && (hideVisited||hideOwned) },
+                                onStopSkip = ::stopSkip, onContinueSkip = ::resetSkip,
+                                onOpen = ::manualListOpen, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openListMovie, onShowFilters = { showFilters = true },
-                                onDirectory = { showDirectory = it }, onRetry = web::reload,
+                                onDirectory = { showDirectory = it;resetSkip() }, onRetry = ::manualRefresh,
                                 onImageFailure = {}, onBrowseReady = { url -> browseResume.rememberRoute(url) })
                             PageTab.SEARCH -> CatalogSearchScreen(search, { search = it }) { value ->
                                 diagnostics.event("search_submit")
+                                resetSkip()
                                 ui.selectTab(PageTab.LIST)
                                 showDirectory = false
                                 openSite(SITE.trimEnd('/') + "/search?q=" + Uri.encode(value))
@@ -701,6 +755,9 @@ class CatalogActivity : ComponentActivity() {
                         hideVisited=value;listPrefs.edit().putBoolean("hide_visited",value).apply()
                         diagnostics.event("hide_visited_changed","enabled" to value.asLog())
                     },
+                    autoSkipEnabled = autoSkipEnabled, autoSkipLimit = autoSkipLimit,
+                    onAutoSkipEnabled = { value -> autoSkipEnabled=value;listPrefs.edit().putBoolean("auto_skip_hidden",value).apply() },
+                    onAutoSkipLimit = { value -> autoSkipLimit=value;listPrefs.edit().putInt("auto_skip_limit",value).apply() },
                     onColumns = { value -> diagnostics.event("layout_columns", "columns" to value); coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
                     onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
                     defaultFilter = savedFilter.value,
