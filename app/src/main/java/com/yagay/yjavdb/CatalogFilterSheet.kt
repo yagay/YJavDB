@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion: SectionExpansion,
-    scroll: LazyListState, onColumns: (Int) -> Unit, onFilter: (String) -> Unit,
+    scroll: LazyListState, hideVisited: Boolean, onHideVisited: (Boolean) -> Unit,
+    onColumns: (Int) -> Unit, onFilter: (String) -> Unit,
     onWebsite: () -> Unit, defaultFilter: DefaultFilter?, onSaveDefault: (DefaultFilter?) -> Unit,
     onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -32,6 +33,11 @@ internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion:
             LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { DefaultFilterPanel(defaultFilter, DefaultFilter.fromPage(page), onSaveDefault) }
                 item { ListDisplayOptions(columns, onColumns) }
+                item {
+                    ListItem(headlineContent = { Text("隐藏已浏览") },
+                        supportingContent = { Text("隐藏永久记录中已成功打开过详情的影片，关闭后重新显示。") },
+                        trailingContent = { Switch(hideVisited,onHideVisited) })
+                }
                 categoryFilterItems(presentation, onFilter, enabled = !page.loading)
             }
             TextButton(onClick = onWebsite, modifier = Modifier.fillMaxWidth()) { Text("在网页查看全部选项") }

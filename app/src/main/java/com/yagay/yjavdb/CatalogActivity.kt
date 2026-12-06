@@ -191,6 +191,10 @@ class CatalogActivity : ComponentActivity() {
                         db.ownedEvidence, link115)
                 }
                 LaunchedEffect(page.url) { if (SitePolicy.kind(page.url) != PageKind.DETAIL) link.leaveDetail() }
+                var hideVisited by remember { mutableStateOf(listPrefs.getBoolean("hide_visited",false)) }
+                val visibility = remember(hideVisited,db.visitedWorks,hideOwned,resourceState) {
+                    CatalogVisibility(hideVisited,db.visitedWorks,hideOwned,resourceState)
+                }
                 var visitedStyle by remember { mutableStateOf(listPrefs.getBoolean("visited_style",true)) }
                 var visitedOpacity by remember { mutableIntStateOf(listPrefs.getInt("visited_opacity",65).coerceIn(30,100)) }
                 var swipeDetails by remember { mutableStateOf(listPrefs.getBoolean("detail_swipe",true)) }
@@ -347,8 +351,7 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun openListMovie(card:MovieCard){
                     val snapshot=page.snapshot?.takeIf{it.url==page.url&&!it.blocked}
-                    val cards=snapshot?.listing?.cards.orEmpty().filter{valid(it.url)}
-                        .filterNot{hideOwned&&resourceState.flags(it.url).owned}
+                    val cards=visibility.cards(snapshot?.listing?.cards.orEmpty())
                     openFromSequence(card,DetailBrowseSession.create(cards,tab,page.url,snapshot?.listing?.nextUrl))
                 }
                 fun openSavedMovie(card:MovieCard,pages:List<Page>,origin:PageTab){
@@ -387,10 +390,17 @@ class CatalogActivity : ComponentActivity() {
                     val snapshot=page.snapshot?.takeIf{it.url==target&&it.usable()&&it.listing!=null}?:return@LaunchedEffect
                     val listing=snapshot.listing?:return@LaunchedEffect
                     val sequence=detailSequence?:return@LaunchedEffect
-                    val cards=listing.cards.filter{valid(it.url)}.filterNot{hideOwned&&resourceState.flags(it.url).owned}
+                    val cards=visibility.cards(listing.cards)
                     val appended=sequence.append(target,cards,listing.nextUrl)
                     pendingNextRoute=null
-                    if(appended==null){nextPageError="下一页没有新的可浏览影片";return@LaunchedEffect}
+                    if(appended==null){
+                        val advanced=sequence.advanceEmpty(target,listing.nextUrl)
+                        if(advanced?.next(crossPageDetails)!=null){
+                            detailSequence=advanced
+                            nextPageError="这一页没有符合筛选的影片，可继续下一页"
+                        }else nextPageError="下一页没有新的可浏览影片"
+                        return@LaunchedEffect
+                    }
                     detailSequence=appended
                     browseResume.rememberRoute(target)
                     loadDetail(appended.entries[sequence.entries.size].movie)
@@ -402,7 +412,12 @@ class CatalogActivity : ComponentActivity() {
                     clearSequence();ui.enterNative();selected=null
                     tab=sequence.originTab;showDirectory=false
                     if(entry.route!=null){
-                        positions.save(entry.route+"#list:"+coverColumns,GridPosition(entry.listIndex,0,positionDigest(movie.url)),true)
+                        // A just-visited movie can now be filtered out. Anchor to the nearest surviving card.
+                        val samePage=sequence.entries.filter{it.route==entry.route}
+                        val remaining=samePage.filterNot{visibility.hides(it.movie.url)}
+                        val anchor=remaining.firstOrNull{it.listIndex>=entry.listIndex}?:remaining.lastOrNull()
+                        val position=if(anchor!=null) GridPosition(remaining.indexOf(anchor),0,positionDigest(anchor.movie.url)) else GridPosition(0,0)
+                        positions.save(entry.route+"#list:"+coverColumns,position,true)
                         browseResume.rememberRoute(entry.route)
                         openSite(entry.route)
                     }else{
@@ -615,7 +630,7 @@ class CatalogActivity : ComponentActivity() {
                         } else when (tab) {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
-                                hideOwned, resourceState, positions, tagPageScroll, filterExpansion,
+                                visibility, positions, tagPageScroll, filterExpansion,
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openListMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
@@ -682,6 +697,10 @@ class CatalogActivity : ComponentActivity() {
                         onDismiss = { showSiteMenu = false })
                 }
                 if (showFilters) CatalogFilterSheet(page, coverColumns, filterExpansion, filterSheetScroll,
+                    hideVisited = hideVisited, onHideVisited = { value ->
+                        hideVisited=value;listPrefs.edit().putBoolean("hide_visited",value).apply()
+                        diagnostics.event("hide_visited_changed","enabled" to value.asLog())
+                    },
                     onColumns = { value -> diagnostics.event("layout_columns", "columns" to value); coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
                     onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
                     defaultFilter = savedFilter.value,

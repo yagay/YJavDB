@@ -9,6 +9,10 @@ internal data class DetailBrowseSession(val entries:List<DetailBrowseEntry>,val 
         return entries.indexOfFirst{workKey(it.movie.url)==key}
     }
     fun next(crossPage:Boolean):String? = nextRoute?.takeIf{crossPage&&it !in loadedRoutes}
+    fun advanceEmpty(route:String,next:String?):DetailBrowseSession? {
+        if(route!=nextRoute||route in loadedRoutes)return null
+        return copy(nextRoute=validatedNext(route,next,loadedRoutes+route),loadedRoutes=loadedRoutes+route)
+    }
     fun append(route:String,cards:List<MovieCard>,next:String?):DetailBrowseSession? {
         if(route!=nextRoute||route in loadedRoutes)return null
         val known=entries.mapNotNull{workKey(it.movie.url)}.toMutableSet()

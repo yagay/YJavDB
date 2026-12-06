@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirectory: Boolean,
-    coverColumns: Int, userAgent: String, hideOwned: Boolean, resourceState: ResourceState,
+    coverColumns: Int, userAgent: String, visibility: CatalogVisibility,
     positions: CatalogPositionStore, tagPageScroll: LazyListState,
     filterExpansion: SectionExpansion, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
@@ -83,7 +83,7 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         }
         val allCards = page.snapshot?.listing?.takeIf { it.url == page.url }
             ?.cards.orEmpty().filter { valid(it.url) }
-        val cards = allCards.filterNot { hideOwned && resourceState.flags(it.url).owned }
+        val cards = remember(allCards,visibility) { visibility.cards(allCards) }
         val diagnostics = LocalCatalogDiagnostics.current
         if (page.stale && allCards.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -91,11 +91,16 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
                 TextButton(onClick = onRetry) { Text("重试") }
             }
         }
-        LaunchedEffect(page.url, page.loading, allCards.size, cards.size, hideOwned) {
+        LaunchedEffect(page.url, page.loading, allCards.size, cards.size, visibility.hideOwned, visibility.hideVisited) {
             if (!page.loading && page.snapshot?.url == page.url) {
                 diagnostics?.event("list_display", "website" to allCards.size, "visible" to cards.size,
-                    "hidden" to (allCards.size - cards.size), "hideEnabled" to hideOwned.asLog())
+                    "hidden" to (allCards.size - cards.size), "hideEnabled" to visibility.hideOwned.asLog(),
+                    "hideVisited" to visibility.hideVisited.asLog())
             }
+        }
+        if (visibility.hideVisited) {
+            Text("隐藏已浏览已开启", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         }
         if (allCards.size > cards.size) {
             Text("网页 ${allCards.size} 项 · 本地隐藏 ${allCards.size - cards.size} 项",

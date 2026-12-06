@@ -49,7 +49,7 @@ internal fun DetailBrowsePager(session:DetailBrowseSession,selected:MovieCard,cr
                     verticalArrangement=Arrangement.Center){
                     if(pending){CircularProgressIndicator();Spacer(Modifier.height(12.dp))}
                     Text(error?:if(pending)"正在读取下一页列表…" else "继续浏览下一页")
-                    if(error!=null)TextButton(onClick=onRetry){Text("重试")}
+                    if(error!=null)TextButton(onClick=onRetry){Text(if(error.contains("可继续下一页"))"继续下一页" else "重试")}
                 }
                 workKey(movie.url)==workKey(selected.url)->key(movie.url){content(movie)}
                 else->Column(Modifier.fillMaxSize().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,
