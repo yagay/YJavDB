@@ -44,14 +44,17 @@ internal enum class PageTab(val title: String) {
 class CatalogActivity : ComponentActivity() {
     private var incomingLink by mutableStateOf<Pair<Long, String>?>(null)
     private var linkSequence = 0L
+    private var launcherEntry by mutableStateOf<Pair<Long, String>?>(null)
+    private var positionStore: CatalogPositionStore? = null
     private var controller: CatalogWebController? = null
     private var linkController: Y115LinkController? = null
     private var logs: CatalogDiagnostics? = null
     private var accountSession: AccountSession? = null
     override fun onResume() { super.onResume(); logs?.event("app_resume"); linkController?.resume() }
-    override fun onStop() { logs?.event("app_stop"); accountSession?.scheduleFlush(3); linkController?.pause(); super.onStop() }
+    override fun onStop() { positionStore?.flush(); logs?.event("app_stop"); accountSession?.scheduleFlush(3); linkController?.pause(); super.onStop() }
     override fun onDestroy() { logs?.event("app_destroy"); accountSession?.scheduleFlush(4); controller?.destroy(); controller = null; linkController = null; super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) {
+        positionStore?.flush()
         controller?.currentRoute()?.takeIf(::valid)?.let { outState.putString("catalog_route", it) }
         super.onSaveInstanceState(outState)
     }
@@ -64,8 +67,8 @@ class CatalogActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             val prefs = getSharedPreferences("startup_filter", MODE_PRIVATE)
             val filter = DefaultFilter.restore(prefs.getString("url",null),prefs.getString("label",null))
-            // A launcher re-entry may reuse the singleTop Activity instead of onCreate.
-            if (filter != null) incomingLink = (++linkSequence) to filter.url
+            // The launcher may reuse the Activity; restore the exact saved page, not page one.
+            BrowseResumeStore(this).launcherRoute(filter)?.let { launcherEntry = (++linkSequence) to it }
         } else receiveLink(intent)
     }
     @SuppressLint("SetJavaScriptEnabled")
@@ -76,6 +79,8 @@ class CatalogActivity : ComponentActivity() {
         val listPrefs = getSharedPreferences("list_display", MODE_PRIVATE)
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
         val startupPrefs = getSharedPreferences("startup_filter", MODE_PRIVATE)
+        val browseResume = BrowseResumeStore(this)
+        val resumeBrowsing = mutableStateOf(browseResume.enabled())
         val savedFilter = mutableStateOf(DefaultFilter.restore(
             startupPrefs.getString("url", null), startupPrefs.getString("label", null)))
         fun saveDefaultFilter(value: DefaultFilter?) {
@@ -86,7 +91,11 @@ class CatalogActivity : ComponentActivity() {
             val written = editor.commit()
             val verified = DefaultFilter.restore(startupPrefs.getString("url",null),startupPrefs.getString("label",null))
             val success = written && verified == value
-            if (success) savedFilter.value = verified
+            if (success) {
+                savedFilter.value = verified
+                // Explicitly changing the startup filter takes priority over an old browsing session.
+                browseResume.clear()
+            }
             logs?.event("default_filter_save","success" to success.asLog(),"configured" to (value != null).asLog())
             android.widget.Toast.makeText(this,
                 if (!success) "默认筛选保存失败，请重试" else if (value == null) "已取消默认筛选" else "默认筛选已保存",
@@ -106,6 +115,7 @@ class CatalogActivity : ComponentActivity() {
         val link = Y115LinkController(this, lifecycleScope, diagnostics, repository::rememberOwned)
         linkController = link
         val positions = CatalogPositionStore(this, diagnostics)
+        positionStore = positions
         val loginMode = mutableStateOf(false)
         val loginFinishing = mutableStateOf(false)
         val loginReturnUrl = mutableStateOf(SITE)
@@ -128,9 +138,12 @@ class CatalogActivity : ComponentActivity() {
         val reports = CatalogReportExporter(this, model, browser, diagnostics,
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value })
         fun exportStructureReport() = reports.export()
-        val initialRoute = DefaultFilter.startupRoute(incomingLink?.second,
-            savedInstanceState?.getString("catalog_route"), savedFilter.value, retained)
-        val applyingDefault = !retained && incomingLink == null && savedFilter.value?.url == initialRoute
+        val previousList = browseResume.lastRoute()
+        val initialRoute = BrowseResumePolicy.startup(incomingLink?.second,
+            savedInstanceState?.getString("catalog_route"), savedFilter.value, retained, resumeBrowsing.value, previousList)
+        val restoringList = !retained && incomingLink == null && resumeBrowsing.value && previousList == initialRoute
+        val applyingDefault = !retained && incomingLink == null && !restoringList && savedFilter.value?.url == initialRoute
+        diagnostics.event("browse_resume_start","restored" to restoringList.asLog())
         // The cold start has already consumed the initial deep link; don't replay it in Compose.
         incomingLink = null
         web.open(initialRoute)
@@ -243,7 +256,7 @@ class CatalogActivity : ComponentActivity() {
                         openSite(target)
                 }
                 LaunchedEffect(Unit) {
-                    if (applyingDefault) {
+                    if (applyingDefault || restoringList) {
                         ui.enterNative()
                         showNativeRoute(initialRoute, resetDirectory = true, defaultResults = true)
                     } else if (!retained) {
@@ -323,6 +336,19 @@ class CatalogActivity : ComponentActivity() {
                     else if (selected == null && DefaultFilter.sameDestination(page.url, DefaultFilter.homeRoute(savedFilter.value))) finish()
                     else openDefaultHome()
                 }
+                LaunchedEffect(launcherEntry) {
+                    launcherEntry?.let { (_, url) ->
+                        // Do not reset the scroll or reload when returning to the same visible list.
+                        if (!loginMode.value) {
+                            ui.enterNative()
+                            showNativeRoute(url, resetDirectory = true, defaultResults = true)
+                            if (model.state.value.url != url || browser.url != url || model.state.value.error != null)
+                                openSite(url)
+                            diagnostics.event("browse_resume_launcher")
+                        }
+                        launcherEntry = null
+                    }
+                }
                 LaunchedEffect(incomingLink) {
                     incomingLink?.let { (_, url) ->
                         if (loginMode.value) {
@@ -330,9 +356,7 @@ class CatalogActivity : ComponentActivity() {
                             preview.accountChanged()
                             loginMode.value = false
                         }
-                        val saved = savedFilter.value
-                        if (saved != null && DefaultFilter.sameDestination(url,saved.url)) openDefaultHome()
-                        else nativePage(url)
+                        nativePage(url)
                         incomingLink = null
                     }
                 }
@@ -481,7 +505,7 @@ class CatalogActivity : ComponentActivity() {
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
-                                onImageFailure = {})
+                                onImageFailure = {}, onBrowseReady = { url -> browseResume.rememberRoute(url) })
                             PageTab.SEARCH -> CatalogSearchScreen(search, { search = it }) { value ->
                                 diagnostics.event("search_submit")
                                 ui.selectTab(PageTab.LIST)
@@ -498,6 +522,12 @@ class CatalogActivity : ComponentActivity() {
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     preview = preview,
                                     defaultFilter = savedFilter.value,
+                                    resumeBrowsing = resumeBrowsing.value,
+                                    onResumeBrowsing = { value ->
+                                        browseResume.setEnabled(value)
+                                        resumeBrowsing.value = value
+                                    },
+                                    onClearBrowseResume = { browseResume.clear() },
                                     onClearDefaultFilter = { saveDefaultFilter(null) },
                                     onOpenDefaultFilter = { _ -> openDefaultHome() },
                                     onMobilePage = { value ->

@@ -35,6 +35,12 @@ internal data class GridPosition(val index: Int, val offset: Int, val anchor: St
 /** Keep item identity rather than only an index. The preferences contain hashes, not page URLs. */
 internal class CatalogPositionStore(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val prefs = context.applicationContext.getSharedPreferences("catalog_positions_v1", Context.MODE_PRIVATE)
+    private var capture: (() -> Unit)? = null
+    fun attach(flush: () -> Unit): () -> Unit {
+        capture = flush
+        return { if (capture === flush) capture = null }
+    }
+    fun flush() { capture?.invoke() }
     fun resetForFilter(route: String) {
         val editor = prefs.edit()
         for (columns in 1..3) editor.remove(positionDigest("$route#list:$columns"))
@@ -46,14 +52,15 @@ internal class CatalogPositionStore(context: Context, private val diagnostics: C
         diagnostics?.event("position_restore", "index" to position.index, "offset" to position.offset)
         return LazyGridState(position.index, position.offset)
     }
-    fun save(route: String, position: GridPosition) {
+    fun save(route: String, position: GridPosition, immediate: Boolean = false) {
         val id = positionDigest(route)
         val editor = prefs.edit()
         if (!prefs.contains(id)) {
             val old = prefs.all.entries.sortedBy { GridPosition.decode(it.value as? String ?: "").at }
             if (old.size >= 100) old.take(old.size-99).forEach { editor.remove(it.key) }
         }
-        editor.putString(id, position.copy(at = System.currentTimeMillis()).encode()).apply()
+        editor.putString(id, position.copy(at = System.currentTimeMillis()).encode())
+        if (immediate) editor.commit() else editor.apply()
     }
 }
 @Composable
@@ -63,9 +70,13 @@ internal fun RememberGridPosition(route: String, state: LazyGridState, positions
         if (state.layoutInfo.totalItemsCount == 0) return null
         val index = state.firstVisibleItemIndex
         val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        val key = item?.key as? String ?: return null
-        if (latestKeys.getOrNull(index) != key) return null
-        return GridPosition(index, state.firstVisibleItemScrollOffset, positionDigest(key))
+        val key = item?.key as? String
+        if (key != null && latestKeys.getOrNull(index) == key)
+            return GridPosition(index, state.firstVisibleItemScrollOffset, positionDigest(key))
+        // The pagination footer is not a movie; preserve the last real item instead.
+        if (latestKeys.isNotEmpty() && index >= latestKeys.size)
+            return GridPosition(latestKeys.lastIndex,0,positionDigest(latestKeys.last()))
+        return null
     }
     LaunchedEffect(route, state) {
         snapshotFlow { current() }.distinctUntilChanged().collectLatest { value ->
@@ -73,6 +84,10 @@ internal fun RememberGridPosition(route: String, state: LazyGridState, positions
         }
     }
     DisposableEffect(route, state) {
-        onDispose { current()?.let { positions.save(route, it) } }
+        val detach = positions.attach { current()?.let { positions.save(route, it, immediate = true) } }
+        onDispose {
+            current()?.let { positions.save(route, it) }
+            detach()
+        }
     }
 }

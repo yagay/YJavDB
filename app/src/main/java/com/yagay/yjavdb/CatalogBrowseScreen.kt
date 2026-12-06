@@ -24,7 +24,8 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
     positions: CatalogPositionStore, tagPageScroll: LazyListState,
     filterExpansion: SectionExpansion, onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
-    onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit) {
+    onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit,
+    onBrowseReady: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (tab == PageTab.LIST && showDirectory) {
             MobilePortal(page.url, page.navigation, page.snapshot?.filters,
@@ -75,6 +76,11 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
                 }
             }
         }
+        val verifiedList = !page.loading && !page.stale && page.error == null &&
+            page.snapshot?.let { it.url == page.url && !it.blocked && it.listing != null } == true
+        LaunchedEffect(page.url,verifiedList) {
+            if (verifiedList) onBrowseReady(page.url)
+        }
         val allCards = page.snapshot?.listing?.takeIf { it.url == page.url }
             ?.cards.orEmpty().filter { valid(it.url) }
         val cards = allCards.filterNot { hideOwned && resourceState.flags(it.url).owned }
@@ -101,9 +107,11 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         val pageControls = page.snapshot?.pagination?.takeIf { it.url == page.url }
         val gridKey = page.url + if (allCards.isEmpty() && entityEntries.isNotEmpty()) "#directory" else "#list:$coverColumns"
         val keys = if (allCards.isEmpty()) entityEntries.map { it.url } else cards.map { it.url }
-        val gridState = if (keys.isNotEmpty()) remember(gridKey) {
-            positions.restore(gridKey, keys)
-        } else remember(gridKey) { LazyGridState() }
+        // The initial empty/loading composition must not reuse a zero-position grid
+        // once the actual list arrives. Keep the restored state stable across DOM polls.
+        val gridState = remember(gridKey, keys.isNotEmpty()) {
+            if (keys.isNotEmpty()) positions.restore(gridKey, keys) else LazyGridState()
+        }
         if (keys.isNotEmpty()) RememberGridPosition(gridKey, gridState, positions, keys)
         if (allCards.isEmpty() && entityEntries.isNotEmpty()) {
             NativeDirectoryGrid(

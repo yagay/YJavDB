@@ -38,7 +38,8 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, preview: ResourcePreviewController, onMobilePage: (Boolean) -> Unit,
-    defaultFilter: DefaultFilter?, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
+    defaultFilter: DefaultFilter?, resumeBrowsing: Boolean, onResumeBrowsing: (Boolean) -> Unit,
+    onClearBrowseResume: () -> Unit, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
@@ -64,6 +65,10 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         }
         item {
             SettingsSection("启动设置", openSection == "startup", { openSection = if (openSection == "startup") "" else "startup" }) {
+                ListItem(headlineContent = { Text("恢复上次浏览位置") },
+                    supportingContent = { Text("记住上次列表、页码及滚动位置。关闭后启动时使用默认筛选。") },
+                    trailingContent = { Switch(resumeBrowsing,onResumeBrowsing) })
+                if (resumeBrowsing) TextButton(onClick = onClearBrowseResume) { Text("清除上次浏览记录") }
                 ListItem(headlineContent = { Text("默认筛选") },
                     supportingContent = { Text(defaultFilter?.label ?: "未设置 · 请在分类与筛选中保存") },
                     modifier = if (defaultFilter != null) Modifier.clickable { onOpenDefaultFilter(defaultFilter) } else Modifier)
