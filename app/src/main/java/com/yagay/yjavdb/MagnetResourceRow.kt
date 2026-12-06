@@ -4,12 +4,15 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -17,8 +20,18 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     ListItem(
-        headlineContent = { Text(MagnetTools.displayName(magnet), maxLines = 3, overflow = TextOverflow.Ellipsis) },
+        colors = if (flags.ltx) ListItemDefaults.colors(
+            containerColor = colors.primaryContainer,
+            headlineColor = colors.onPrimaryContainer,
+            supportingColor = colors.onPrimaryContainer,
+            trailingIconColor = colors.onPrimaryContainer
+        ) else ListItemDefaults.colors(),
+        headlineContent = {
+            Text(MagnetTools.displayName(magnet), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (flags.ltx) FontWeight.SemiBold else FontWeight.Normal)
+        },
         supportingContent = if (magnet.size.isNotBlank()) ({ Text(magnet.size, maxLines = 1) }) else null,
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -26,7 +39,8 @@ internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: ()
                 Icon(Icons.Default.ChevronRight, contentDescription = "打开磁力")
             }
         },
-        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick,
             onClickLabel = "打开磁力", onLongClickLabel = "磁力操作")
     )
 }
