@@ -170,12 +170,26 @@ class StoreMigrationTest {
         val uri="magnet:?xt=urn:btih:$hash"
         Store(context).use { store ->
             store.saveMagnet(Magnet(uri,"sample","1 MB"))
-            store.writableDatabase.execSQL("ALTER TABLE magnets DROP COLUMN source_date")
-            store.writableDatabase.version=7
+            // Reconstruct the exact v7 schema using SQL supported by older SQLite
+            // engines as well as Robolectric. DROP COLUMN requires SQLite 3.35+.
+            store.writableDatabase.apply {
+                beginTransaction()
+                try {
+                    execSQL("ALTER TABLE magnets RENAME TO magnets_v8_fixture")
+                    execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL,display_name TEXT NOT NULL DEFAULT '')")
+                    execSQL("INSERT INTO magnets(uri,label,size,page_url,added,display_name) SELECT uri,label,size,page_url,added,display_name FROM magnets_v8_fixture")
+                    execSQL("DROP TABLE magnets_v8_fixture")
+                    version=7
+                    setTransactionSuccessful()
+                } finally { endTransaction() }
+            }
         }
         Store(context).use { store ->
             assertEquals(8,store.writableDatabase.version)
             assertEquals("",store.magnets().single().date)
+            assertEquals(uri,store.magnets().single().uri)
+            assertEquals("sample",store.magnets().single().label)
+            assertEquals("1 MB",store.magnets().single().size)
             store.saveMagnet(Magnet(uri,"sample","1 MB",date="2026-12-06"))
             store.saveMagnet(Magnet(uri,"sample","1 MB"))
         }
