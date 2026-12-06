@@ -20,7 +20,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion: SectionExpansion,
     scroll: LazyListState, onColumns: (Int) -> Unit, onFilter: (String) -> Unit,
-    onWebsite: () -> Unit, onDismiss: () -> Unit) {
+    onWebsite: () -> Unit, defaultFilter: DefaultFilter?, onSaveDefault: (DefaultFilter?) -> Unit,
+    onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         val groups = remember(page.snapshot) { CategoryRepository.groups(page.snapshot) }
         val presentation = rememberFilterPresentation(groups, page.url.substringBefore('?').trimEnd('/'), expansion)
@@ -29,10 +30,32 @@ internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion:
             Spacer(Modifier.height(8.dp))
             if (page.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item { DefaultFilterPanel(defaultFilter, DefaultFilter.fromPage(page), onSaveDefault) }
                 item { ListDisplayOptions(columns, onColumns) }
                 categoryFilterItems(presentation, onFilter, enabled = !page.loading)
             }
             TextButton(onClick = onWebsite, modifier = Modifier.fillMaxWidth()) { Text("在网页查看全部选项") }
         }
+    }
+}
+
+@Composable
+private fun DefaultFilterPanel(saved: DefaultFilter?, current: DefaultFilter?, onSave: (DefaultFilter?) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("启动默认筛选", style = MaterialTheme.typography.titleSmall)
+        Text(saved?.let { "已保存：${it.label}" } ?: "未设置，下次启动进入首页",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (current != null && current.url == saved?.url)
+            Text("当前筛选已设为默认", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { current?.let { onSave(it) } },
+                enabled = current != null && current.url != saved?.url, modifier = Modifier.weight(1f)) {
+                Text("将当前筛选设为默认")
+            }
+            if (saved != null) TextButton(onClick = { onSave(null) }) { Text("取消默认") }
+        }
+        if (current == null) Text("请先选择筛选条件并等待结果加载完成。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
     }
 }

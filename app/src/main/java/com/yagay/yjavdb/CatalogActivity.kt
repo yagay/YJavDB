@@ -70,6 +70,16 @@ class CatalogActivity : ComponentActivity() {
         if (savedInstanceState == null) receiveLink(intent)
         val listPrefs = getSharedPreferences("list_display", MODE_PRIVATE)
         val navPrefs = getSharedPreferences("navigation_cache", MODE_PRIVATE)
+        val startupPrefs = getSharedPreferences("startup_filter", MODE_PRIVATE)
+        val savedFilter = mutableStateOf(DefaultFilter.restore(
+            startupPrefs.getString("url", null), startupPrefs.getString("label", null)))
+        fun saveDefaultFilter(value: DefaultFilter?) {
+            savedFilter.value = value
+            val editor = startupPrefs.edit()
+            if (value == null) editor.clear()
+            else editor.putString("url", value.url).putString("label", value.label)
+            editor.apply()
+        }
         val diagnostics = CatalogDiagnostics.get(this)
         logs = diagnostics
         val session = AccountSession(this, diagnostics)
@@ -105,7 +115,11 @@ class CatalogActivity : ComponentActivity() {
         val reports = CatalogReportExporter(this, model, browser, diagnostics,
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value })
         fun exportStructureReport() = reports.export()
-        web.open(incomingLink?.second ?: savedInstanceState?.getString("catalog_route")?.takeIf(::valid) ?: SITE)
+        val initialRoute = DefaultFilter.startupRoute(incomingLink?.second,
+            savedInstanceState?.getString("catalog_route"), savedFilter.value)
+        web.open(initialRoute)
+        diagnostics.event("startup_filter", "configured" to (savedFilter.value != null).asLog(),
+            "applied" to (initialRoute == savedFilter.value?.url && incomingLink == null && savedInstanceState == null).asLog())
         fun openSite(url: String) { if (valid(url)) web.open(url) }
         fun openLogin() {
             if (!loginMode.value) {
@@ -428,6 +442,9 @@ class CatalogActivity : ComponentActivity() {
                                 CatalogSettingsScreen(db, linked, mobilePage, page.loading,
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     preview = preview,
+                                    defaultFilter = savedFilter.value,
+                                    onClearDefaultFilter = { saveDefaultFilter(null) },
+                                    onOpenDefaultFilter = { filter -> openCategory(filter.url) },
                                     onMobilePage = { value ->
                                         if (mobilePage != value && !page.loading) {
                                             mobilePage = value
@@ -460,6 +477,8 @@ class CatalogActivity : ComponentActivity() {
                 if (showFilters) CatalogFilterSheet(page, coverColumns, filterExpansion, filterSheetScroll,
                     onColumns = { value -> diagnostics.event("layout_columns", "columns" to value); coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
                     onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
+                    defaultFilter = savedFilter.value,
+                    onSaveDefault = { filter -> saveDefaultFilter(filter) },
                     onDismiss = { showFilters = false })
                 if (showMagnets) {
                     val origin = page.url.takeIf { valid(it) }

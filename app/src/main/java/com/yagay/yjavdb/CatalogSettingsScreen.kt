@@ -38,6 +38,7 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, preview: ResourcePreviewController, onMobilePage: (Boolean) -> Unit,
+    defaultFilter: DefaultFilter?, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
     var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
@@ -58,6 +59,14 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         item {
             SettingsSection("资源标记检测", openSection == "preview", { openSection = if (openSection == "preview") "" else "preview" }) {
                 ResourceScanSettingsPanel(preview)
+            }
+        }
+        item {
+            SettingsSection("启动设置", openSection == "startup", { openSection = if (openSection == "startup") "" else "startup" }) {
+                ListItem(headlineContent = { Text("默认筛选") },
+                    supportingContent = { Text(defaultFilter?.label ?: "未设置 · 请在分类与筛选中保存") },
+                    modifier = if (defaultFilter != null) Modifier.clickable { onOpenDefaultFilter(defaultFilter) } else Modifier)
+                if (defaultFilter != null) TextButton(onClick = onClearDefaultFilter) { Text("取消默认筛选") }
             }
         }
         item {
