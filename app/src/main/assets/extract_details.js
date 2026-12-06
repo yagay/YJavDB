@@ -73,8 +73,35 @@
   const codeMatch = (title + ' ' + metadataText).match(/\b[A-Z]{2,8}[- ]?\d{2,7}\b/i);
   const code = field('番號', '番号', '識別碼', '识别码', 'ID') ||
     clean(codeFromClipboard) || (codeMatch ? codeMatch[0].toUpperCase() : '');
-  const tags = all('.movie-panel-info a[href*="/tags/"], .video-meta-panel a[href*="/tags/"]')
-    .map(node => clean(node.textContent)).filter(Boolean).slice(0, 40);
+  const tags = [];
+  const addTag = raw => {
+    const name = clean(raw).slice(0,80);
+    if (name && !tags.includes(name) && tags.length < 80) tags.push(name);
+  };
+  const tagRoute = raw => {
+    try {
+      if (!raw || /^#/.test(raw)) return false;
+      const u = new URL(raw, location.href);
+      return u.protocol === 'https:' && (u.hostname === 'javdb.com' || u.hostname.endsWith('.javdb.com')) &&
+        (/^\\/tags\\/[^/]+/.test(u.pathname) || (/^\\/tags\\/?$/.test(u.pathname) && !!u.search));
+    } catch (_) { return false; }
+  };
+  const roots = Array.from(new Set([get('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info'),
+    ...all('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info')].filter(Boolean)));
+  roots.forEach(root => root.querySelectorAll('a[href]').forEach(a => {
+    if (!a.closest?.('header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations') &&
+        tagRoute(a.getAttribute('href'))) addTag(a.textContent || a.getAttribute('title'));
+  }));
+  // Also recognize tags provided as non-link chips in the labelled metadata row.
+  const tagLabel = /^(?:類別|类别|分類|分类|標籤|标签|類型|类型|Genres?|Tags?|Categor(?:y|ies))$/i;
+  containers.forEach(node => {
+    const label = clean(node.querySelector('strong, .label, .panel-label')?.textContent).replace(/[:：]$/, '');
+    if (!tagLabel.test(label)) return;
+    const value = node.querySelector('.value, .panel-value');
+    const chips = Array.from(value?.querySelectorAll?.('a, .tag, [data-tag]') || []);
+    if (chips.length) chips.forEach(chip => addTag(chip.textContent));
+    else clean(value?.textContent || fields[label]).split(/[、，,；;|]+/).forEach(addTag);
+  });
   return JSON.stringify({
     url: location.href,
     title: title.slice(0, 300),

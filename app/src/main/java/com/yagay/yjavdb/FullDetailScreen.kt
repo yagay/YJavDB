@@ -24,7 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Uses only metadata and actions present in the currently visited website DOM. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FullDetailScreen(
     movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>, magnetsLoading: Boolean,
@@ -120,27 +120,25 @@ fun FullDetailScreen(
                 TextButton(onClick = onRetry) { Text("刷新资料") }
             }
         }
-        val tagLinks = indexedGroups["标签"]?.links.orEmpty()
-        val plainTags = if (tagLinks.isEmpty()) info?.tags.orEmpty().distinct().take(12) else emptyList()
+        val tagLinks = links.filter { it.title == "标签" }.flatMap { it.links }
+            .filter { valid(it.url) }.distinctBy { it.title to it.url }
+        val linkedNames = tagLinks.map { it.title.trim() }.toSet()
+        val plainTags = info?.tags.orEmpty().map { it.trim() }.filter { it.isNotBlank() && it !in linkedNames }.distinct()
         if (tagLinks.isNotEmpty() || plainTags.isNotEmpty()) {
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("标签", style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold)
-                    if (tagLinks.size > 8) TextButton(onClick = {
-                        expandedGroup = indexedGroups["标签"]
-                    }) { Text("全部 " + tagLinks.size) }
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tagLinks.take(8).forEach { tag ->
+            item(key = "detail-tags") {
+                Text("标签 · " + (tagLinks.size + plainTags.size), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    tagLinks.forEach { tag ->
                         AssistChip(onClick = { onCategory(tag.url) },
-                            label = { Text(tag.title, maxLines = 1) })
+                            label = { Text(tag.title, maxLines = 2, overflow = TextOverflow.Ellipsis) })
                     }
                     plainTags.forEach { name ->
-                        SuggestionChip(onClick = {}, enabled = false,
-                            label = { Text(name, maxLines = 1) })
+                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Text(name, Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

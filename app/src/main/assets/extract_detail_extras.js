@@ -25,7 +25,12 @@
   // Only link entities inside the film's metadata panel. Never scan the global
   // nav, recommendations, other film cards, or broad tags from the whole site.
   const sections = [];
-  const panel = document.querySelector('.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info');
+  const panelSelector = '.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info';
+  const panels = Array.from(new Set([document.querySelector(panelSelector),
+    ...document.querySelectorAll(panelSelector)].filter(Boolean)));
+  const isTag = u => /^\/tags\/[^/]+/.test(u.pathname) || (/^\/tags\/?$/.test(u.pathname) && !!u.search);
+  const rawTarget = a => a.getAttribute('href') || a.getAttribute('data-href') || a.getAttribute('data-url') ||
+    (a.getAttribute('onclick') || '').match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/)?.[1];
   const rules = [
     ['演员', '/actors/'],
     ['导演', '/directors/'],
@@ -34,16 +39,22 @@
     ['系列', '/series/'],
     ['标签', '/tags/']
   ];
-  if (panel) rules.forEach(([title, path]) => {
+  rules.forEach(([title, path]) => {
     const links = [];
-    panel.querySelectorAll('a[href]').forEach(a => {
-      const url = href(a.getAttribute('href'));
-      const label = tidy(a.textContent || a.getAttribute('title')).slice(0,60);
-      if (!url || !new URL(url).pathname.startsWith(path) || !label ||
-          links.some(item => item.url === url)) return;
-      links.push({title:label, url});
+    panels.forEach(panel => {
+      const nodes = new Set(panel.querySelectorAll('a[href]'));
+      if (title === '标签') panel.querySelectorAll('a[data-href], [data-url], [onclick]').forEach(a => nodes.add(a));
+      nodes.forEach(a => {
+        if (a.closest?.('header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations')) return;
+        const raw = rawTarget(a);
+        const url = raw && !/^#/.test(raw) ? href(raw) : '';
+        const label = tidy(a.textContent || a.getAttribute('title')).slice(0,80);
+        if (!url || !label || !(title === '标签' ? isTag(new URL(url)) : new URL(url).pathname.startsWith(path)) ||
+            links.some(item => item.url === url && item.title === label)) return;
+        links.push({title:label, url});
+      });
     });
-    if (links.length) sections.push({title, links: links.slice(0,18)});
+    if (links.length) sections.push({title, links: links.slice(0,title === '标签' ? 80 : 18)});
   });
   // Preview screenshots must be scoped to genuine sample/still image containers.
   // Generic ".tile-images a" also matches unrelated tiles and recommendations.

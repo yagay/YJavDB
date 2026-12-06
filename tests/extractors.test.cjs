@@ -258,6 +258,23 @@ const strictDetails=run('extract_details.js',scopedDoc,'https://javdb.com/v/abc1
 assert.equal(strictDetails.description,'','Generic SEO description must not be displayed');
 assert.equal(strictDetails.excerpt,'','Whole info panel is not a synopsis');
 console.log('PASS: scoped film links and no global SEO synopsis');
+const queryTag=fakeLink('/tags?c2=5','Query tag');
+const bareTag=fakeLink('/tags','All tags');
+const otherTagLink=fakeLink('https://evil.example/tags?c2=5','External tag');
+const secondPanel={querySelectorAll:sel=>sel==='a[href]'?[queryTag,bareTag,otherTagLink]:[]};
+const plainTagValue={textContent:'Plain A、Plain B',querySelectorAll:()=>[]};
+const labelBlock={textContent:'類別：Plain A、Plain B',querySelector:sel=>
+  sel==='strong, .label, .panel-label'?{textContent:'類別:'}:sel==='.value, .panel-value'?plainTagValue:null};
+const queryTagDoc={...scopedDoc,querySelectorAll:sel=>{
+  if(sel==='.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info')return [panel,secondPanel];
+  if(sel.startsWith('.movie-panel-info .panel-block'))return [labelBlock];
+  return [];
+}};
+const queryExtra=run('extract_detail_extras.js',queryTagDoc);
+assert.deepEqual(queryExtra.sections.find(s=>s.title==='标签').links.map(x=>x.title),['Current tag','Query tag']);
+const queryDetails=run('extract_details.js',queryTagDoc);
+assert.deepEqual(queryDetails.tags,['Current tag','Query tag','Plain A','Plain B']);
+console.log('PASS: query-route detail tags, multiple metadata panels, plain tags and unrelated link exclusion');
 
 
 // Actual /tags category groups use a selected .tag with delete button. The

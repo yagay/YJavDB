@@ -29,8 +29,8 @@ data class MovieDetails(
                 v.optString("releaseDate").take(260), v.optString("studio").take(260),
                 v.optString("actors").take(260), v.optString("duration").take(260),
                 v.optString("director").take(260), v.optString("series").take(260),
-                (0 until (array?.length() ?: 0).coerceAtMost(24)).mapNotNull { i ->
-                    array?.optString(i)?.take(60)?.takeIf { it.isNotBlank() }
+                (0 until (array?.length() ?: 0).coerceAtMost(80)).mapNotNull { i ->
+                    array?.optString(i)?.take(80)?.takeIf { it.isNotBlank() }
                 }
             )
         }

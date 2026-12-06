@@ -20,13 +20,13 @@ data class DetailExtras(
             val obj = JSONObject(raw)
             fun links(group: JSONObject) = buildList {
                 val array = group.optJSONArray("links") ?: return@buildList
-                for (i in 0 until minOf(array.length(),40)) {
+                for (i in 0 until minOf(array.length(),80)) {
                     val item = array.optJSONObject(i) ?: continue
                     val url = item.optString("url").take(2048)
                     val title = item.optString("title").take(80)
-                    if (url.isNotBlank() && title.isNotBlank()) add(DetailLink(title,url))
+                    if (valid(url) && title.isNotBlank()) add(DetailLink(title,url))
                 }
-            }.distinctBy { it.url }
+            }.distinctBy { it.url to it.title }
             val groups = buildList {
                 val arr = obj.optJSONArray("sections")
                 if (arr != null) for (i in 0 until minOf(arr.length(),20)) {
