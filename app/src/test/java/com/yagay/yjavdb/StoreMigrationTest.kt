@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(5,store.writableDatabase.version)
+            assertEquals(6,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals("sample",store.magnets().single().label)
@@ -83,7 +83,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(5,store.writableDatabase.version)
+            assertEquals(6,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
         }
@@ -98,10 +98,30 @@ class StoreMigrationTest {
             store.writableDatabase.version = 3
         }
         Store(context).use { store ->
-            assertEquals(5,store.writableDatabase.version)
+            assertEquals(6,store.writableDatabase.version)
             store.pruneObservations(now)
             assertEquals(setOf("/v/recent"),store.loadObservations().keys)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
+        }
+    }
+    @Test fun upgradeFromFiveAndKeepOwnedEvidenceAfterReopenAndClear() {
+        Store(context).use { store ->
+            store.writeEvidence("/v/example",WorkEvidence(setOf(hash),setOf(hash)))
+            store.writableDatabase.execSQL("DROP TABLE owned_evidence")
+            store.writableDatabase.version = 5
+        }
+        Store(context).use { store ->
+            assertEquals(6,store.writableDatabase.version)
+            store.writeOwnedEvidence(mapOf(hash to setOf("saved")))
+            store.writeOwnedEvidence(mapOf(hash to setOf("played","invalid")))
+            store.recordObservation("/v/example",ResourceObservation(1000,true))
+            store.clearObservations()
+            store.pruneObservations(System.currentTimeMillis())
+        }
+        Store(context).use { store ->
+            assertEquals(setOf("saved","played"),store.loadOwnedEvidence()[hash])
+            assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
+            assertTrue(store.loadObservations().isEmpty())
         }
     }
     @Test fun upgradeFromFourKeepsSavedNamesAndMetadata() {
@@ -115,7 +135,7 @@ class StoreMigrationTest {
         old.writableDatabase.execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)",arrayOf(uri,"copy","1 MB",url,1))
         old.close()
         Store(context).use { store ->
-            assertEquals(5,store.writableDatabase.version)
+            assertEquals(6,store.writableDatabase.version)
             assertEquals("Sample File",MagnetTools.displayName(store.magnets().single()))
             store.saveMagnet(Magnet(uri,"LTX","1 MB",url,"Sample File"))
             assertEquals("Sample File",store.magnets().single().name)

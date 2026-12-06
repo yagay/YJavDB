@@ -110,6 +110,19 @@ class CatalogPolicyTest {
         model.fail(url+"?page=2","temporary",retainSnapshot=true)
         assertNull(model.state.value.snapshot)
     }
+    @Test fun historicalOwnershipSurvivesOfflineAndRespectsLocationSettings() {
+        val now = 100000000L
+        val hash = "0123456789abcdef0123456789abcdef01234567"
+        val url = "https://javdb.com/v/sample"
+        val mirror = Y115Snapshot("token", mapOf(hash to mapOf("saved" to now,"played" to 1L)),now,true)
+        assertEquals(setOf("saved"),mirror.confirmedLocations(hash,now+Y115Mirror.MAX_AGE-1))
+        assertTrue(mirror.copy(live=false).confirmedLocations(hash,now).isEmpty())
+        val state = ResourceState(mapOf("/v/sample" to WorkEvidence(setOf(hash))),Y115Snapshot(),
+            mapOf(hash to setOf("saved")))
+        assertTrue(state.flags(url).owned)
+        assertFalse(state.copy(mirror=Y115Snapshot(allowedLocations=setOf("played"))).flags(url).owned)
+        assertFalse(state.copy(ownershipEnabled=false).flags(url).owned)
+    }
     @Test fun mirrorReportsWhyMatchingFailed() {
         val now = 100000000L
         val mirror = Y115Snapshot("v",mapOf("a" to mapOf("saved" to now)),now,true)

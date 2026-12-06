@@ -47,12 +47,7 @@ internal fun Y115SettingsPanel(state: LinkState, update: (LinkSettings) -> Unit,
     ListItem(headlineContent = { Text("临时资源") }, trailingContent = {
         Switch(settings.temp, { update(settings.copy(temp = it)) }, enabled = settings.enabled) })
     HorizontalDivider()
-    Text("同步时机", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
-    ListItem(headlineContent = { Text("启动时同步") }, trailingContent = {
-        Switch(settings.startup, { update(settings.copy(startup = it)) }, enabled = settings.enabled) })
-    ListItem(headlineContent = { Text("返回前台同步") }, trailingContent = {
-        Switch(settings.resume, { update(settings.copy(resume = it)) }, enabled = settings.enabled) })
-    ListItem(headlineContent = { Text("索引变化时同步") }, trailingContent = {
-        Switch(settings.autoRefresh, { update(settings.copy(autoRefresh = it)) }, enabled = settings.enabled) })
-    TextButton(enabled = settings.enabled && !state.syncing, onClick = refresh) { Text("刷新 Y115 索引") }
+    ListItem(headlineContent = { Text("仅详情页同步本地索引") },
+        supportingContent = { Text("永久保留已确认的历史记录；关闭联动只隐藏标记，不清除记录。") },
+        trailingContent = { Text("固定开启") })
 }

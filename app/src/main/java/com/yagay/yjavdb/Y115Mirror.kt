@@ -15,6 +15,13 @@ internal data class Y115Snapshot(val version: String = "", val entries: Map<Stri
         return if (scoped.values.any { now-it in 0..Y115Mirror.MAX_AGE }) Match.OWNED else Match.OBSERVATION_EXPIRED
     }
     fun owns(hash: String, now: Long = System.currentTimeMillis()): Boolean = match(hash,now) == Match.OWNED
+    /** Only verified observations become durable; missing/offline snapshots never remove evidence. */
+    fun confirmedLocations(hash: String, now: Long = System.currentTimeMillis()): Set<String> {
+        if (!live || now - syncedAt !in 0..Y115Mirror.MAX_AGE) return emptySet()
+        return entries[hash].orEmpty().filter { (location, at) ->
+            location in setOf("saved","played","temp") && now-at in 0..Y115Mirror.MAX_AGE
+        }.keys
+    }
 }
 internal class Y115Mirror(context: Context, private val diagnostics: CatalogDiagnostics? = null) {
     private val app = context.applicationContext

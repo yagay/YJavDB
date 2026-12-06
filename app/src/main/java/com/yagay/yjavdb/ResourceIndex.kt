@@ -11,7 +11,7 @@ internal object LtxMetadata {
     private fun matches(value: String) = token.containsMatchIn(Normalizer.normalize(value, Normalizer.Form.NFKC))
     fun qualified(item: Magnet): Boolean {
         if (MagnetTools.hash(item.uri) == null) return false
-        return matches(item.label) || item.uri.substringAfter('?').substringBefore('#').split('&').any { part ->
+        return matches(item.name) || matches(item.label) || item.uri.substringAfter('?').substringBefore('#').split('&').any { part ->
             part.substringBefore('=').equals("dn", ignoreCase = true) &&
                 matches(runCatching { URLDecoder.decode(part.substringAfter('=', ""), "UTF-8") }.getOrDefault(""))
         }
@@ -44,10 +44,26 @@ internal fun migrateWorkEvidence(context: Context, store: Store) {
     prefs.edit().putBoolean("sqlite_migrated_v2", true).commit()
 }
 internal data class ResourceFlags(val ltx: Boolean = false, val owned: Boolean = false)
-internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMap(), val mirror: Y115Snapshot = Y115Snapshot()) {
+internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMap(),
+    val mirror: Y115Snapshot = Y115Snapshot(),
+    val ownedEvidence: Map<String, Set<String>> = emptyMap(),
+    val ownershipEnabled: Boolean = true) {
+    private val knownLtx by lazy { works.values.flatMap { it.ltx }.toSet() }
+    fun owns(hash: String): Boolean = ownershipEnabled &&
+        (ownedEvidence[hash].orEmpty().any { it in mirror.allowedLocations } || mirror.owns(hash))
     fun flags(url: String): ResourceFlags {
         val evidence = works[workKey(url)] ?: return ResourceFlags()
-        return ResourceFlags(evidence.ltx.isNotEmpty(), evidence.hashes.any { mirror.owns(it) })
+        return ResourceFlags(evidence.hashes.any { it in knownLtx }, evidence.hashes.any(::owns))
+    }
+    fun flags(item: Magnet): ResourceFlags {
+        val hash = MagnetTools.hash(item.uri)
+        return ResourceFlags(LtxMetadata.qualified(item) || (hash != null && hash in knownLtx),
+            hash?.let(::owns) == true)
+    }
+    fun prioritize(items: List<Magnet>, enabled: Boolean): List<Magnet> {
+        if (!enabled) return items
+        val (marked, rest) = items.partition { flags(it).ltx }
+        return marked + rest
     }
 }
 internal val LocalResourceState = staticCompositionLocalOf { ResourceState() }

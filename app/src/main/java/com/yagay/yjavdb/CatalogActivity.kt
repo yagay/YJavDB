@@ -80,7 +80,7 @@ class CatalogActivity : ComponentActivity() {
         val repository = CatalogDataRepository(this, lifecycleScope, diagnostics)
         val preview = ResourcePreviewController(this, lifecycle, lifecycleScope, session, repository, diagnostics)
         repository.refresh()
-        val link = Y115LinkController(this, lifecycleScope, diagnostics)
+        val link = Y115LinkController(this, lifecycleScope, diagnostics, repository::rememberOwned)
         linkController = link
         val positions = CatalogPositionStore(this, diagnostics)
         val loginMode = mutableStateOf(false)
@@ -89,8 +89,10 @@ class CatalogActivity : ComponentActivity() {
         val web = CatalogWebController(this, lifecycleScope, model,
             { listPrefs.getBoolean("mobile_page", false) }, { loginMode.value }, diagnostics, session,
             onSnapshot = { snapshot ->
-                if (snapshot.kind == PageKind.DETAIL ||
-                    (!preview.settings.value.detailOnly && snapshot.listing?.observedResources?.isNotEmpty() == true)) repository.observe(snapshot)
+                if (snapshot.kind == PageKind.DETAIL && !snapshot.blocked) {
+                    repository.observe(snapshot,link.state.value.mirror)
+                    if (!snapshot.magnetRows.isNullOrEmpty()) link.enterDetail(snapshot.url)
+                } else link.leaveDetail()
                 model.state.value.navigation?.let {
                     val raw = it.toJson()
                     if (navPrefs.getString("sections_v4", null) != raw)
@@ -110,6 +112,7 @@ class CatalogActivity : ComponentActivity() {
                 diagnostics.event("login_open")
                 loginReturnUrl.value = browser.url?.takeIf { valid(it) && !it.contains("/login") } ?: SITE
                 preview.suspendForLogin()
+                link.leaveDetail()
                 web.pauseParsing()
                 loginMode.value = true
             }
@@ -139,7 +142,12 @@ class CatalogActivity : ComponentActivity() {
                 val accountStatus by session.status.collectAsState()
                 val link115 = linked.settings.enabled
                 val hideOwned = linked.settings.hideOwned
-                val resourceState = ResourceState(db.works, if (link115) linked.mirror else Y115Snapshot())
+                val resourceSettings by preview.settings.collectAsState()
+                val resourceState = remember(db.works, db.ownedEvidence, linked.mirror, linked.settings) {
+                    ResourceState(db.works, linked.mirror.copy(allowedLocations = linked.settings.locations()),
+                        db.ownedEvidence, link115)
+                }
+                LaunchedEffect(page.url) { if (SitePolicy.kind(page.url) != PageKind.DETAIL) link.leaveDetail() }
                 CompositionLocalProvider(LocalResourceState provides resourceState, LocalCatalogDiagnostics provides diagnostics) {
                 val ui = rememberSaveable(saver = CatalogUiState.Saver) { CatalogUiState() }
                 var tab by ui.tab
@@ -371,7 +379,6 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
                                 hideOwned, resourceState, positions, tagPageScroll, filterExpansion,
-                                preview = preview, scanActive = !showFilters && !showSiteMenu && !page.loading,
                                 onOpen = ::openSite, onCategory = ::openCategory, onFilter = ::openFilter,
                                 onMovie = ::openMovie, onShowFilters = { showFilters = true },
                                 onDirectory = { showDirectory = it }, onRetry = web::reload,
@@ -426,7 +433,8 @@ class CatalogActivity : ComponentActivity() {
                     onDismiss = { showFilters = false })
                 if (showMagnets) {
                     val origin = page.url.takeIf { valid(it) }
-                    val magnets = page.snapshot?.magnets.orEmpty().filter { origin != null && it.pageUrl == origin }
+                    val magnets = resourceState.prioritize(
+                        page.snapshot?.magnets.orEmpty().filter { origin != null && it.pageUrl == origin }, resourceSettings.ltxFirst)
                     var selectedMagnet by remember { mutableStateOf<Magnet?>(null) }
                     var openError by remember { mutableStateOf(false) }
                     ModalBottomSheet(onDismissRequest = {
@@ -446,7 +454,10 @@ class CatalogActivity : ComponentActivity() {
                                     ListItem(
                                         headlineContent = { Text(MagnetTools.displayName(magnet), maxLines = 3) },
                                         trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = "打开操作")
+                                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                                ResourceBadges(resourceState.flags(magnet))
+                                                Icon(Icons.Default.ChevronRight, contentDescription = "打开操作")
+                                            }
                                         },
                                         modifier = Modifier.clickable {
                                             diagnostics.event("resource_select")
@@ -466,8 +477,7 @@ class CatalogActivity : ComponentActivity() {
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(MagnetTools.displayName(magnet), maxLines = 4)
-                                    ResourceBadges(ResourceFlags(LtxMetadata.qualified(magnet),
-                                        MagnetTools.hash(magnet.uri)?.let { resourceState.mirror.owns(it) } == true))
+                                    ResourceBadges(resourceState.flags(magnet))
                                     TextButton(onClick = { repository.saveMagnet(magnet) }) { Text("收藏链接") }
                                     if (link115) TextButton(onClick = {
                                         val target = Intent(Intent.ACTION_VIEW, Uri.parse(magnet.uri)).apply {

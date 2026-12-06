@@ -87,13 +87,12 @@ class ResourceScanPolicyTest {
         assertFalse(ResourceScanPolicy.observationFresh(false,old,now,permanent,24))
         assertFalse(old.fresh(now,permanent,permanent))
     }
-    @Test fun detailOnlyOverridesListModeWithoutChangingPreviousChoice() {
-        val original = ResourceScanSettings(mode = ResourceScanMode.MANUAL)
-        assertTrue(original.listEnabled)
-        val detail = original.copy(detailOnly = true)
-        assertFalse(detail.listEnabled)
-        assertEquals(ResourceScanMode.MANUAL,detail.mode)
-        assertTrue(detail.copy(detailOnly = false).listEnabled)
-        assertFalse(ResourceScanSettings(mode=ResourceScanMode.CACHE).listEnabled)
+    @Test fun legacyListModesCannotEnableListDetection() {
+        assertTrue(ResourceScanSettings().detailOnly)
+        assertEquals(ResourceScanSettings.PERMANENT,ResourceScanSettings().ttlHours)
+        ResourceScanMode.entries.forEach { mode ->
+            assertFalse(ResourceScanSettings(mode=mode,detailOnly=false).listEnabled)
+            assertFalse(ResourceScanSettings(mode=mode,detailOnly=true).listEnabled)
+        }
     }
 }

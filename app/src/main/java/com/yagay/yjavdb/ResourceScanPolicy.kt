@@ -3,10 +3,10 @@ package com.yagay.yjavdb
 internal enum class ResourceScanMode(val label: String) {
     VISIBLE("自动检测可见条目"), MANUAL("手动检测可见条目"), CACHE("仅使用已有缓存")
 }
-internal data class ResourceScanSettings(val mode: ResourceScanMode = ResourceScanMode.VISIBLE,
-    val ttlHours: Int = 24, val negativeTtlHours: Int = 24,
-    val detailOnly: Boolean = false) {
-    val listEnabled: Boolean get() = !detailOnly && mode != ResourceScanMode.CACHE
+internal data class ResourceScanSettings(val mode: ResourceScanMode = ResourceScanMode.CACHE,
+    val ttlHours: Int = PERMANENT, val negativeTtlHours: Int = 24,
+    val detailOnly: Boolean = true, val ltxFirst: Boolean = true) {
+    val listEnabled: Boolean get() = false
     companion object {
         const val PERMANENT = -1
         val hours = listOf(6, 12, 24, 72, 168)

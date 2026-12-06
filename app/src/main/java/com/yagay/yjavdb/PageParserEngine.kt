@@ -115,11 +115,7 @@ internal class PageParserEngine(context: Context, private val diagnostics: Catal
             "results" to (cardMeta.optJSONArray("items")?.length() ?: 0))
         val listing = parse("cards", MovieListing::parse)?.takeIf { it.url == url }?.let {
             val cards = it.cards.filter { card -> valid(card.url) }
-            val keys = cards.map { card -> card.url }.toHashSet()
-            val evidence = it.observedResources.filterKeys { key -> key in keys }
-            if (evidence.isNotEmpty()) diagnostics?.event("list_resource_evidence",
-                "items" to evidence.size,"rows" to evidence.values.sumOf { rows -> rows.size })
-            it.copy(cards = cards, observedResources = evidence,
+            it.copy(cards = cards, observedResources = emptyMap(),
                 nextUrl = it.nextUrl.takeIf(::valid).orEmpty())
         }
         val filters = parse("filters", SiteFilters::parse)?.takeIf { it.url == url }?.let {
@@ -143,7 +139,7 @@ internal class PageParserEngine(context: Context, private val diagnostics: Catal
         val rows = parse("magnets") { raw ->
             val array = JSONArray(raw)
             (0 until minOf(array.length(), 300)).mapNotNull { i ->
-                array.optJSONObject(i)?.let { Magnet(it.optString("uri"), it.optString("label"), it.optString("size"), url) }
+                array.optJSONObject(i)?.let { Magnet(it.optString("uri"), it.optString("label"), it.optString("size"), url, it.optString("name")) }
             }.filter { MagnetTools.hash(it.uri) != null }
         }
         return PageSnapshot(url, kind, listing, filters, home, pages, directory, details, extras,

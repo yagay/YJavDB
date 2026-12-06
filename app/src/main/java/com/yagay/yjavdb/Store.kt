@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 5) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -17,12 +17,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 5)
         upgradeTo3(db)
         upgradeTo4(db)
         upgradeTo5(db)
+        upgradeTo6(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
         if (oldVersion < 3) upgradeTo3(db)
         if (oldVersion < 4) upgradeTo4(db)
         if (oldVersion < 5) upgradeTo5(db)
+        if (oldVersion < 6) upgradeTo6(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -40,6 +42,33 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 5)
             buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
         }
         if ("display_name" !in columns) db.execSQL("ALTER TABLE magnets ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+    }
+    private fun upgradeTo6(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS owned_evidence(hash TEXT NOT NULL, location TEXT NOT NULL, confirmed INTEGER NOT NULL, PRIMARY KEY(hash,location))")
+    }
+    internal fun loadOwnedEvidence(): Map<String, Set<String>> {
+        val entries = linkedMapOf<String,MutableSet<String>>()
+        readableDatabase.rawQuery("SELECT hash,location FROM owned_evidence",null).use { cursor ->
+            while (cursor.moveToNext()) entries.getOrPut(cursor.getString(0)) { linkedSetOf() }.add(cursor.getString(1))
+        }
+        return entries.mapValues { it.value.toSet() }
+    }
+    internal fun writeOwnedEvidence(values: Map<String, Set<String>>) {
+        if (values.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            values.forEach { (hash,locations) ->
+                val normalized = Btih.normalize(hash)
+                if (normalized != null) locations.filter { it in setOf("saved","played","temp") }.forEach { location ->
+                    val cv = ContentValues().apply {
+                        put("hash",normalized); put("location",location); put("confirmed",System.currentTimeMillis())
+                    }
+                    db.insertWithOnConflict("owned_evidence",null,cv,SQLiteDatabase.CONFLICT_IGNORE)
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
     internal fun pruneObservations(now: Long) {
         val cutoff = now - 168L * 3_600_000L

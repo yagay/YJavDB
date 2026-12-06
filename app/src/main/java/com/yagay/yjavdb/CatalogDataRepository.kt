@@ -12,7 +12,8 @@ internal data class CatalogDataState(
     val history: List<Page> = emptyList(),
     val magnets: List<Magnet> = emptyList(),
     val works: Map<String, WorkEvidence> = emptyMap(),
-    val observations: Map<String, ResourceObservation> = emptyMap()
+    val observations: Map<String, ResourceObservation> = emptyMap(),
+    val ownedEvidence: Map<String, Set<String>> = emptyMap()
 )
 
 /** Serialize DB operations on IO. No database queries in Compose or WebView callbacks. */
@@ -29,7 +30,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         if (!initialized) {
             migrateWorkEvidence(app, store)
             store.pruneObservations(System.currentTimeMillis())
-            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations())
+            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations(), store.loadOwnedEvidence())
             initialized = true
             diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
         }
@@ -58,12 +59,8 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         else { store.bookmark(url, title); diagnostics.event("bookmark_add") }
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"))
     }
-    fun observe(snapshot: PageSnapshot) = work("observe") {
-        if (snapshot.blocked) return@work
-        if (snapshot.kind != PageKind.DETAIL) {
-            recordListEvidence(snapshot.listing?.observedResources.orEmpty())
-            return@work
-        }
+    fun observe(snapshot: PageSnapshot, mirror: Y115Snapshot = Y115Snapshot()) = work("observe") {
+        if (snapshot.blocked || snapshot.kind != PageKind.DETAIL) return@work
         val key = workKey(snapshot.url) ?: return@work
         snapshot.details?.let {
             store.rememberMetadata(MovieCard(it.url,it.title,it.code,it.cover))
@@ -72,51 +69,29 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         val rows = snapshot.magnetRows.orEmpty()
         if (rows.isNotEmpty()) {
             recordObservation(key, rows)
+            recordOwned(rows.mapNotNull { MagnetTools.hash(it.uri) }.toSet(),mirror)
         }
     }
-    private fun recordListEvidence(values: Map<String,List<Magnet>>) {
-        if (values.isEmpty()) return
-        val next = mutable.value.works.toMutableMap()
-        val changed = linkedMapOf<String,WorkEvidence>()
-        for ((url,rows) in values) {
-            val key = workKey(url) ?: continue
-            val evidence = WorkEvidence.from(rows)
-            if (evidence.hashes.isEmpty()) continue
-            val old = next[key] ?: WorkEvidence()
-            val merged = old.merge(evidence)
-            if (old == merged) continue
-            next[key] = merged
-            changed[key] = merged
+    // Detail-triggered local provider sync also migrates previously known works.
+    fun rememberOwned(snapshot: Y115Snapshot) = work("owned_evidence") {
+        if (!snapshot.live) return@work
+        val hashes = mutable.value.works.values.flatMap { it.hashes }.toSet()
+        recordOwned(hashes,snapshot)
+    }
+    private fun recordOwned(hashes: Set<String>, snapshot: Y115Snapshot) {
+        val old = mutable.value.ownedEvidence
+        val changes = linkedMapOf<String, Set<String>>()
+        val now = System.currentTimeMillis()
+        hashes.forEach { hash ->
+            val extra = snapshot.confirmedLocations(hash,now) - old[hash].orEmpty()
+            if (extra.isNotEmpty()) changes[hash] = extra
         }
-        if (changed.isEmpty()) return
-        store.writeEvidenceBatch(changed)
-        mutable.value = mutable.value.copy(works = next.toMap())
-        diagnostics.event("list_index_batch","items" to changed.size,"ltx" to changed.values.sumOf { it.ltx.size })
-    }
-    suspend fun observePreview(url: String, rows: List<Magnet>): Boolean = withContext(Dispatchers.IO) {
-        val key = workKey(url) ?: return@withContext false
-        try {
-            lock.withLock {
-                initialize()
-                if (rows.none { MagnetTools.hash(it.uri) != null }) return@withLock false
-                recordObservation(key, rows)
-                val merged = mutable.value.works[key] ?: WorkEvidence()
-                diagnostics.event("preview_index_verified","hashes" to merged.hashes.size,"ltx" to merged.ltx.size)
-                true
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
-    }
-    suspend fun prepareScan(): Boolean = withContext(Dispatchers.IO) {
-        try { lock.withLock { initialize() }; true }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { diagnostics.event("preview_storage_error"); false }
-    }
-    fun scanFresh(url: String, hours: Int, negativeHours: Int): Boolean {
-        val key = workKey(url) ?: return false
-        val state = mutable.value
-        return ResourceScanPolicy.observationFresh(state.works[key]?.ltx?.isNotEmpty() == true,
-            state.observations[key],System.currentTimeMillis(),hours,negativeHours)
+        if (changes.isEmpty()) return
+        store.writeOwnedEvidence(changes)
+        val merged = old.toMutableMap()
+        changes.forEach { (hash, locations) -> merged[hash] = old[hash].orEmpty() + locations }
+        mutable.value = mutable.value.copy(ownedEvidence = merged.toMap())
+        diagnostics.event("owned_evidence_saved","hashes" to changes.size)
     }
     fun clearScanObservations() = work("clear_observations") {
         store.clearObservations()
