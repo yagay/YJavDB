@@ -18,13 +18,14 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources: ResourceState,
-    userAgent: String, onMovie: (MovieCard) -> Unit, onCategory: (String) -> Unit) {
+    userAgent: String, onMovie: (MovieCard) -> Unit, onCategory: (String) -> Unit, anchor:String?=null) {
     val visible = remember(pages, hideOwned, resources) { pages.filterNot { hideOwned && resources.flags(it.url).owned } }
     if (visible.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(if (pages.isEmpty()) "暂无收藏" else "当前收藏均已隐藏")
         }
-    } else LazyColumn(contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
+    } else LazyColumn(contentPadding = PaddingValues(CatalogStyle.pagePadding),
+        state=rememberLazyListState(initialFirstVisibleItemIndex=visible.indexOfFirst{it.url==anchor}.coerceAtLeast(0))) {
         items(visible, key = { it.url }) { item ->
             SavedPageRow(item, userAgent) {
                 if (sameMoviePage(item.url,item.url)) onMovie(MovieCard(item.url,item.title,item.code,item.cover))
@@ -38,12 +39,13 @@ internal fun SavedCatalogScreen(pages: List<Page>, hideOwned: Boolean, resources
 internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobilePage: Boolean,
     loading: Boolean, userAgent: String, onLinkUpdate: (LinkSettings) -> Unit,
     onLinkRefresh: () -> Unit, onLogin: () -> Unit, accountStatus: AccountStatus, preview: ResourcePreviewController, onMobilePage: (Boolean) -> Unit,
+    swipeDetails:Boolean,crossPageDetails:Boolean,onSwipeDetails:(Boolean)->Unit,onCrossPageDetails:(Boolean)->Unit,historyAnchor:String?,
     visitedStyle: Boolean, visitedOpacity: Int, onVisitedStyle: (Boolean) -> Unit, onVisitedOpacity: (Int) -> Unit,
     defaultFilter: DefaultFilter?, resumeBrowsing: Boolean, onResumeBrowsing: (Boolean) -> Unit,
     onClearBrowseResume: () -> Unit, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
-    var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
+    var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if(historyAnchor!=null&&db.history.any{it.url==historyAnchor})"history" else "account") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
         item {
             SettingsSection("账号", openSection == "account", { openSection = if (openSection == "account") "" else "account" }) {
@@ -78,6 +80,12 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         }
         item {
             SettingsSection("浏览外观", openSection == "appearance", { openSection = if (openSection == "appearance") "" else "appearance" }) {
+                ListItem(headlineContent={Text("详情页左右滑动切换")},
+                    supportingContent={Text("按原列表顺序切换，成功读取的详情永久标记为已浏览。")},
+                    trailingContent={Switch(swipeDetails,onSwipeDetails)})
+                if(swipeDetails)ListItem(headlineContent={Text("跨页连续浏览")},
+                    supportingContent={Text("滑到末尾才读取下一页列表，不预加载详情。")},
+                    trailingContent={Switch(crossPageDetails,onCrossPageDetails)})
                 ListItem(headlineContent = { Text("已浏览样式") },
                     supportingContent = { Text("已打开的详情：番号及标题变紫色，封面弱化，资源标记保持原色。") },
                     trailingContent = { Switch(visitedStyle,onVisitedStyle) })

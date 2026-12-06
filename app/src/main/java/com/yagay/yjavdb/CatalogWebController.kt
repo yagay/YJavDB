@@ -122,7 +122,7 @@ internal class CatalogWebController(
             return
         }
         activeTarget = url
-        invalidate(); failed = false; model.start(url, mobile())
+        invalidate(); webView.stopLoading(); failed = false; model.start(url, mobile())
         webView.loadUrl(url)
     }
     fun reload() {
