@@ -28,35 +28,71 @@
   const panelSelector = '.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info';
   const panels = Array.from(new Set([document.querySelector(panelSelector),
     ...document.querySelectorAll(panelSelector)].filter(Boolean)));
-  const isTag = u => /^\/tags\/[^/]+/.test(u.pathname) || (/^\/tags\/?$/.test(u.pathname) && !!u.search);
-  const rawTarget = a => a.getAttribute('href') || a.getAttribute('data-href') || a.getAttribute('data-url') ||
-    (a.getAttribute('onclick') || '').match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/)?.[1];
   const rules = [
-    ['演员', '/actors/'],
-    ['导演', '/directors/'],
-    ['制作商', '/makers/'],
-    ['发行商', '/publishers/'],
-    ['系列', '/series/'],
-    ['标签', '/tags/']
+    ['演员', ['actors','actor','stars','star'], /^(?:演員|演员|女優|女优|男優|男优|出演|出演者|演者|Cast|Actors?|Actresses?|Stars?)$/i],
+    ['导演', ['directors','director'], /^(?:導演|导演|監督|监督|Directors?)$/i],
+    ['制作商', ['makers','maker','studios','studio'], /^(?:片商|製作商|制作商|製作公司|制作公司|メーカー|Makers?|Studios?)$/i],
+    ['发行商', ['publishers','publisher','distributors','distributor','labels','label'], /^(?:發行商|发行商|發行公司|发行公司|Publisher|Distributor|Label)$/i],
+    ['系列', ['series'], /^(?:系列|Series)$/i],
+    ['标签', ['tags'], /^(?:類別|类别|分類|分类|標籤|标签|類型|类型|Genres?|Tags?|Categor(?:y|ies))$/i]
   ];
-  rules.forEach(([title, path]) => {
-    const links = [];
+  const excluded = 'header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations';
+  const insideExcluded = (node, panel) => {
+    const parent = node.closest?.(excluded);
+    // An enclosing page-layout wrapper is not a recommendation inside the panel.
+    return !!parent && parent !== panel && panel.contains?.(parent) === true;
+  };
+  const rawTarget = a => {
+    const values = [a.getAttribute?.('href'), a.getAttribute?.('data-href'), a.getAttribute?.('data-url'),
+      (a.getAttribute?.('onclick') || '').match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/)?.[1]];
+    return values.find(v => v && !/^\s*(?:#|javascript:)/i.test(v));
+  };
+  const groupFor = u => rules.find(([,routes]) => {
+    const parts=u.pathname.split('/').filter(Boolean);
+    return routes.includes(parts[0]) && (parts.length > 1 || !!u.search);
+  });
+  const buckets = new Map(rules.map(([title])=>[title,[]]));
+  const add = (title, label, url) => {
+    const list=buckets.get(title);
+    if (!list || !label || !url || list.some(item=>item.url===url && item.title===label)) return;
+    list.push({title:label,url});
+  };
+  const read = (a, panel, rowTitle) => {
     try {
-    panels.forEach(panel => {
-      const nodes = new Set(panel.querySelectorAll?.('a[href]') || []);
-      if (title === '标签') Array.from(panel.querySelectorAll?.('a[data-href], [data-url], [onclick]') || []).forEach(a => nodes.add(a));
-      nodes.forEach(a => {
-        if (a.closest?.('header, nav, .navbar, .movie-list, .related-videos, .related-movies, .recommendations')) return;
-        const raw = rawTarget(a);
-        const url = raw && !/^#/.test(raw) ? href(raw) : '';
-        const label = tidy(a.textContent || a.getAttribute('title')).slice(0,80);
-        if (!url || !label || !(title === '标签' ? isTag(new URL(url)) : new URL(url).pathname.startsWith(path)) ||
-            links.some(item => item.url === url && item.title === label)) return;
-        links.push({title:label, url});
-      });
+      if (insideExcluded(a,panel)) return;
+      const raw=rawTarget(a);
+      const url=raw?href(raw):'';
+      if (!url) return;
+      const destination=new URL(url);
+      const rule=groupFor(destination);
+      const label=tidy(a.textContent || a.getAttribute?.('title') || a.getAttribute?.('aria-label') ||
+        a.querySelector?.('img')?.getAttribute?.('alt')).slice(0,80);
+      if (rule) add(rule[0],label,url);
+      // A labelled metadata row supplies context for an alternative same-site
+      // list route, but never for account, detail, external or navigation links.
+      else if (rowTitle && /^\/(?:search|video_codes)(?:\/|$)/.test(destination.pathname) && destination.search)
+        add(rowTitle,label,url);
+    } catch (_) { /* One malformed link cannot erase the rest. */ }
+  };
+  panels.forEach(panel => {
+    try {
+    // Restore the original panel-scoped anchor traversal for all metadata,
+    // including ordinary href links. Do not require a tag-specific selector.
+    Array.from(panel.querySelectorAll?.('a[href]') || []).forEach(a=>read(a,panel,null));
+    Array.from(panel.querySelectorAll?.('a[data-href], [data-url], [onclick]') || []).forEach(a=>read(a,panel,null));
+    Array.from(panel.querySelectorAll?.('.panel-block, .info-row, .metadata-row, tr, dl, [data-field]') || []).forEach(row=>{
+      const heading=tidy(row.querySelector?.('strong, .label, .panel-label, th, dt')?.textContent ||
+        row.getAttribute?.('data-field')).replace(/[:：]\s*$/,'');
+      const rule=rules.find(([, ,alias])=>alias.test(heading));
+      if (!rule || insideExcluded(row,panel)) return;
+      const value=row.querySelector?.('.value, .panel-value, td, dd') || row;
+      Array.from(value.querySelectorAll?.('a[href], [data-href], [data-url], [onclick]') || []).forEach(a=>read(a,panel,rule[0]));
     });
-    } catch (_) { /* A malformed group must not hide other groups or previews. */ }
-    if (links.length) sections.push({title, links: links.slice(0,title === '标签' ? 80 : 18)});
+    } catch (_) { /* Continue with the remaining metadata panels. */ }
+  });
+  rules.forEach(([title])=>{
+    const links=buckets.get(title);
+    if (links.length) sections.push({title,links:links.slice(0,80)});
   });
   // Preview screenshots must be scoped to genuine sample/still image containers.
   // Generic ".tile-images a" also matches unrelated tiles and recommendations.

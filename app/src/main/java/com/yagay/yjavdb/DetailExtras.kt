@@ -15,6 +15,13 @@ data class DetailExtras(
     val related: List<RelatedMovie>,
     val actions: List<DetailLink>,
 ) {
+    internal fun retainMissing(previous: DetailExtras): DetailExtras {
+        if (url != previous.url) return this
+        val merged = (groups + previous.groups.filter { old -> groups.none { it.title == old.title } })
+        return copy(score=score.ifBlank { previous.score }, reviewCount=reviewCount.ifBlank { previous.reviewCount },
+            groups=merged, previews=previews.ifEmpty { previous.previews },
+            recommendations=recommendations.ifEmpty { previous.recommendations }, related=related.ifEmpty { previous.related })
+    }
     companion object {
         fun parse(raw: String): DetailExtras {
             val obj = JSONObject(raw)

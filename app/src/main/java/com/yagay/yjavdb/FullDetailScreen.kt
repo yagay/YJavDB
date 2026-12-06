@@ -88,13 +88,13 @@ fun FullDetailScreen(
                 val names = group?.links?.map { it.title }?.distinct().orEmpty()
                 val visible = if (names.isNotEmpty()) names.take(4).joinToString("、") +
                     if (names.size > 4) " 等" + names.size + "项" else "" else rawValue
-                if (visible.isNotBlank()) {
+                if (visible.isNotBlank() || label == "演员" && info != null) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.Top) {
                         Text(label, modifier = Modifier.width(76.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall)
-                        Text(visible, modifier = Modifier.weight(1f).then(
+                        Text(visible.ifBlank { "网站未提供演员资料" }, modifier = Modifier.weight(1f).then(
                             if (group != null) Modifier.clickable {
                                 if (group.links.size == 1 && valid(group.links.first().url)) onCategory(group.links.first().url)
                                 else expandedGroup = group

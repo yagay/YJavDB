@@ -32,7 +32,7 @@
   const fields = {};
   // Desktop JavDB uses ".movie-panel-info .panel-block" with <strong> labels
   // and a separate .value element (often without a colon in the text).
-  const containers = all('.movie-panel-info .panel-block, .video-meta-panel .panel-block, .movie-panel-info > div, .video-meta-panel .panel-block');
+  const containers = all('.movie-panel-info .panel-block, .video-meta-panel .panel-block, .movie-panel-info > div, .video-meta-panel .panel-block, .movie-panel-info .info-row, .movie-panel-info tr, .video-meta-panel .metadata-row');
   containers.forEach(node => {
     const strong = node.querySelector('strong, .label, .panel-label');
     const label = clean(strong?.textContent).replace(/[：:]\s*$/, '');
@@ -113,11 +113,11 @@
     description: description.slice(0, 1200),
     cover, excerpt,
     releaseDate: field('日期', '發行日期', '发行日期', 'date'),
-    studio: field('片商', '製作商', '制作商', 'studio', 'maker'),
-    publisher: field('發行商', '发行商', 'publisher', 'distributor'),
-    actors: field('演員', '演员', 'actor', 'actors', 'star'),
+    studio: field('片商', '製作商', '制作商', '製作公司', '制作公司', 'メーカー', 'studio', 'maker'),
+    publisher: field('發行商', '发行商', '發行公司', '发行公司', 'publisher', 'distributor', 'label'),
+    actors: field('演員', '演员', '女優', '女优', '男優', '男优', '出演', '出演者', '演者', 'cast', 'actor', 'actors', 'actress', 'actresses', 'star', 'stars'),
     duration: field('時長', '时长', '長度', '长度', 'duration'),
-    director: field('導演', '导演', 'director'),
+    director: field('導演', '导演', '監督', '监督', 'director'),
     series: field('系列', 'series'),
     tags,
     fieldsFound: Object.keys(fields).length

@@ -287,6 +287,19 @@ assert.equal(run('extract_details.js',partialTagDoc).actors,'Example Actor');
 const partialExtra=run('extract_detail_extras.js',partialTagDoc);
 assert.equal(partialExtra.sections.find(s=>s.title==='演员').links[0].title,'Current actor');
 console.log('PASS: tag failures do not erase existing detail metadata');
+const layoutWrapper={};
+const restoredActor={...fakeLink('/actors/person1','Actor name'),closest:()=>layoutWrapper};
+const restoredMaker=fakeLink('/makers?maker=1','Maker name');
+const restoredSeries={textContent:'Series name',getAttribute:k=>k==='href'?'#':k==='data-url'?'/series/s1':null};
+const unrelatedInside={...fakeLink('/actors/wrong','Wrong actor'),closest:()=>({inside:true})};
+const metadataPanel={contains:n=>n.inside===true,querySelectorAll:s=>
+  s==='a[href]'?[restoredActor,restoredMaker,unrelatedInside]:s.startsWith('a[data-href]')?[restoredSeries]:[]};
+const restoredDoc={...scopedDoc,querySelector:s=>s==='.movie-panel-info, .video-meta-panel, .video-detail .movie-panel-info'?metadataPanel:null,querySelectorAll:()=>[]};
+const restored=run('extract_detail_extras.js',restoredDoc);
+assert.deepEqual(restored.sections.find(s=>s.title==='演员').links.map(x=>x.title),['Actor name']);
+assert.equal(restored.sections.find(s=>s.title==='制作商').links[0].url,'https://javdb.com/makers?maker=1');
+assert.equal(restored.sections.find(s=>s.title==='系列').links[0].url,'https://javdb.com/series/s1');
+console.log('PASS: restore original entity links, query routes and data-url targets');
 
 
 // Actual /tags category groups use a selected .tag with delete button. The
