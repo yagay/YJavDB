@@ -62,12 +62,12 @@ internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMa
     }
     /** Count exact-link matches only, including rows currently collapsed. */
     fun ownedCount(items: List<Magnet>): Int = items.mapNotNull { MagnetTools.hash(it.uri) }.distinct().count(::owns)
-    /** Show every known LTX, or the first three original rows if no LTX.
+    /** Show every known LTX, or only the first original row if no LTX.
      * Expansion only appends the remaining rows. */
     fun detailMagnets(items: List<Magnet>): DetailMagnetRows {
         val (ltx, rest) = items.partition { flags(it).ltx }
         return if (ltx.isNotEmpty()) DetailMagnetRows(ltx,rest)
-            else DetailMagnetRows(items.take(3),items.drop(3))
+            else DetailMagnetRows(items.take(1),items.drop(1))
     }
     fun prioritize(items: List<Magnet>, enabled: Boolean): List<Magnet> {
         if (!enabled) return items

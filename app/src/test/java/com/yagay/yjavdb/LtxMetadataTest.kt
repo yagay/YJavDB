@@ -27,16 +27,20 @@ class LtxMetadataTest {
         assertEquals(listOf(rows[1],rows[3],rows[0],rows[2]),state.prioritize(rows,true))
         assertEquals(rows,state.prioritize(rows,false))
     }
-    @Test fun detailShowsAllLtxOrThreeAndAppendsRemainingRows() {
+    @Test fun detailShowsAllLtxOrOneAndAppendsRemainingRows() {
         fun row(index: Int, name: String): Magnet =
             Magnet("magnet:?xt=urn:btih:" + index.toString(16).padStart(40,'0'), name, "")
         val rows = (1..6).map { row(it, "file-" + it) }
         val state = ResourceState()
         val ordinary = state.detailMagnets(rows)
-        assertEquals(rows.take(3),ordinary.visible(false))
+        assertEquals(rows.take(1),ordinary.visible(false))
+        assertEquals(rows.drop(1),ordinary.additional)
+        assertEquals(6,ordinary.count)
         assertEquals(rows,ordinary.visible(true))
         assertEquals(0,state.detailMagnets(emptyList()).count)
-        assertTrue(state.detailMagnets(rows.take(2)).additional.isEmpty())
+        assertTrue(state.detailMagnets(rows.take(1)).additional.isEmpty())
+        assertEquals(rows.take(1),state.detailMagnets(rows.take(2)).primary)
+        assertEquals(rows.drop(1).take(1),state.detailMagnets(rows.take(2)).additional)
         val historicalHash = MagnetTools.hash(rows[4].uri)!!
         val marked = rows.toMutableList().apply { this[1] = this[1].copy(name = "file-LTX") }
         val cached = ResourceState(mapOf("/v/test" to WorkEvidence(setOf(historicalHash),setOf(historicalHash))))

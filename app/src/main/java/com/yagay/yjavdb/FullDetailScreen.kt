@@ -1,8 +1,5 @@
 package com.yagay.yjavdb
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +19,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,10 +30,9 @@ fun FullDetailScreen(
     movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>, magnetsLoading: Boolean,
     detailStatus: String, onRetry: () -> Unit,
     bookmarked: Boolean, userAgent: String,
-    onBookmark: () -> Unit, onMagnets: () -> Unit, onMagnet: (Magnet) -> Unit, onMagnetLongPress: (Magnet) -> Unit, onWebsite: (String) -> Unit,
+    onBookmark: () -> Unit, onMagnets: () -> Unit, onMagnet: (Magnet) -> Unit, onMagnetLongPress: (Magnet) -> Unit,
     onCategory: (String) -> Unit, onRelated: (MovieCard) -> Unit,
 ) {
-    val context = LocalContext.current
     var fullImage by remember { mutableStateOf<String?>(null) }
     var expandedGroup by remember { mutableStateOf<DetailGroup?>(null) }
     val links = extras?.groups.orEmpty().filter { group ->
@@ -72,18 +67,6 @@ fun FullDetailScreen(
                     if (!info?.releaseDate.isNullOrBlank()) Text("发行：" + info?.releaseDate)
                     if (!info?.duration.isNullOrBlank()) Text("时长：" + info?.duration)
                 }
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    val code = info?.code?.ifBlank { movie.code } ?: movie.code
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("影片番号", code))
-                }, modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("复制番号") }
-                OutlinedButton(onClick = { onWebsite(movie.url) }, modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("网站功能") }
             }
         }
         item {
@@ -238,22 +221,6 @@ fun FullDetailScreen(
                             Text(movieLink.title, color = visitedTextColor(movieLink.url, androidx.compose.ui.graphics.Color.Unspecified), style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                    }
-                }
-            }
-        }
-        if (!extras?.actions.isNullOrEmpty()) {
-            item {
-                Text("更多网站功能", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold)
-                Text("账户功能和短评按实际网页登录及权限状态开放。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    extras?.actions?.forEach { action ->
-                        AssistChip(onClick = { onWebsite(action.url) },
-                            label = { Text(action.title) })
                     }
                 }
             }

@@ -598,7 +598,6 @@ class CatalogActivity : ComponentActivity() {
                                 onMagnets = { showMagnets = true },
                                 onMagnet = ::openMagnet,
                                 onMagnetLongPress = ::magnetOptions,
-                                onWebsite = { url -> if (valid(url)) openWeb(url) },
                                 onCategory = { url -> openCategory(url) },
                                 onRelated = { card -> openMovie(card) }
                             )
