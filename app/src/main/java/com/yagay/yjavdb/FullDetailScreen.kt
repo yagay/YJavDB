@@ -50,6 +50,8 @@ fun FullDetailScreen(
     val resources = LocalResourceState.current
     val magnetRows = remember(magnets,resources) { resources.detailMagnets(magnets) }
     var magnetsExpanded by rememberSaveable(movie.url) { mutableStateOf(false) }
+    val matchedCount = remember(magnets,resources) { resources.ownedCount(magnets) }
+    val hiddenMatched = remember(magnetRows,resources) { resources.ownedCount(magnetRows.additional) }
     Column(Modifier.fillMaxSize()) {
     LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -178,6 +180,10 @@ fun FullDetailScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("磁力资源 · " + magnetRows.count, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold)
+                if (matchedCount > 0) {
+                    Text("115 已确认 · $matchedCount 个磁力", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (magnetRows.count == 0) {
                     Text(if (magnetsLoading) "正在读取磁力资源…" else "当前暂无可读取的磁力链接。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -192,7 +198,8 @@ fun FullDetailScreen(
             item(key = "detail-magnets-expand") {
                 OutlinedButton(onClick = { magnetsExpanded = !magnetsExpanded },
                     modifier = Modifier.fillMaxWidth()) {
-                    Text(if (magnetsExpanded) "收起其他磁力" else "展开其他磁力（" + magnetRows.additional.size + "）")
+                    Text(if (magnetsExpanded) "收起其他磁力" else "展开其他磁力（" + magnetRows.additional.size + "）" +
+                        if (hiddenMatched > 0) " · 115：$hiddenMatched" else "")
                 }
             }
         }

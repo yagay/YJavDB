@@ -32,12 +32,17 @@ internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: ()
             Text(MagnetTools.displayName(magnet), maxLines = 3, overflow = TextOverflow.Ellipsis,
                 fontWeight = if (flags.ltx) FontWeight.SemiBold else FontWeight.Normal)
         },
-        supportingContent = if (magnet.size.isNotBlank()) ({ Text(magnet.size, maxLines = 1) }) else null,
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Keep the exact-link badges beside its metadata, even when the title wraps
+        // or the source does not provide a size. Never use the parent work's flags.
+        supportingContent = if (magnet.size.isNotBlank() || flags.ltx || flags.owned) ({
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ResourceBadges(flags)
-                Icon(Icons.Default.ChevronRight, contentDescription = "打开磁力")
+                if (magnet.size.isNotBlank()) Text(magnet.size, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
             }
+        }) else null,
+        trailingContent = {
+            Icon(Icons.Default.ChevronRight, contentDescription = "打开磁力")
         },
         modifier = Modifier.clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick,

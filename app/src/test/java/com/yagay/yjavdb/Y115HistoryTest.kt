@@ -30,6 +30,26 @@ class Y115HistoryTest {
         assertFalse(state.copy(mirror=Y115Snapshot(allowedLocations=setOf("saved"))).flags("https://javdb.com/v/example").owned)
         assertFalse(state.copy(ownershipEnabled=false).flags("https://javdb.com/v/example").owned)
     }
+    @Test fun exactMagnetRowsNeverInheritOtherRowsOwnership() {
+        val other = "a".repeat(40)
+        val ltx = "b".repeat(40)
+        val url = "https://javdb.com/v/example"
+        val rows = listOf(
+            Magnet("magnet:?xt=urn:btih:$hash", "ordinary", "", url),
+            Magnet("magnet:?xt=urn:btih:$other", "ordinary", "", url),
+            Magnet("magnet:?xt=urn:btih:$ltx", "file-LTX", "", url))
+        val state = ResourceState(mapOf("/v/example" to WorkEvidence(setOf(hash,other,ltx))),
+            ownedEvidence=mapOf(hash to setOf("downloaded"),ltx to setOf("saved")))
+        assertTrue(state.flags(url).owned)
+        assertEquals(ResourceFlags(owned=true),state.flags(rows[0]))
+        assertEquals(ResourceFlags(),state.flags(rows[1]))
+        assertEquals(ResourceFlags(ltx=true,owned=true),state.flags(rows[2]))
+        assertEquals(2,state.ownedCount(rows+rows[0]))
+        val grouped=state.detailMagnets(rows)
+        assertEquals(listOf(rows[2]),grouped.primary)
+        assertEquals(1,state.ownedCount(grouped.additional))
+        assertEquals(0,state.copy(ownershipEnabled=false).ownedCount(rows))
+    }
     @Test fun unknownAndFutureEvidenceIsNotAccepted() {
         val snapshot = Y115Snapshot(syncedAt=now,live=true,
             historyEntries=mapOf(hash to mapOf("downloaded" to now+1)))

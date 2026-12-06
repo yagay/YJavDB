@@ -60,6 +60,8 @@ internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMa
         return ResourceFlags(LtxMetadata.qualified(item) || (hash != null && hash in knownLtx),
             hash?.let(::owns) == true)
     }
+    /** Count exact-link matches only, including rows currently collapsed. */
+    fun ownedCount(items: List<Magnet>): Int = items.mapNotNull { MagnetTools.hash(it.uri) }.distinct().count(::owns)
     /** Show every known LTX, or the first three original rows if no LTX.
      * Expansion only appends the remaining rows. */
     fun detailMagnets(items: List<Magnet>): DetailMagnetRows {
