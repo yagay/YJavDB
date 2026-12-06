@@ -165,6 +165,13 @@ class CatalogActivity : ComponentActivity() {
                 var webMode by ui.webMode
                 var webAddress by ui.webAddress
                 var showMagnets by ui.showMagnets
+                var selectedMagnet by remember(page.url, selected?.url) { mutableStateOf<Magnet?>(null) }
+                var openError by remember(page.url, selected?.url) { mutableStateOf(false) }
+                fun selectMagnet(magnet: Magnet) {
+                    diagnostics.event("resource_select")
+                    openError = false
+                    selectedMagnet = magnet
+                }
                 var showFilters by ui.showFilters
                 LaunchedEffect(tab, webMode, selected, loginMode.value, page.url) {
                     if (tab != PageTab.HOME || webMode || selected != null || loginMode.value) return@LaunchedEffect
@@ -363,13 +370,15 @@ class CatalogActivity : ComponentActivity() {
                                 extras = page.snapshot?.extras?.takeIf { sameMoviePage(it.url, movie.url) },
                                 detailStatus = page.detailStatus,
                                 onRetry = web::reload,
-                                magnetCount = page.snapshot?.takeIf { sameMoviePage(it.url, movie.url) }?.magnets.orEmpty().size,
+                                magnets = page.snapshot?.takeIf { sameMoviePage(it.url, movie.url) && !it.blocked }?.magnets.orEmpty(),
+                                magnetsLoading = page.loading,
                                 bookmarked = db.bookmarks.any { it.url == movie.url },
                                 userAgent = browser.settings.userAgentString,
                                 onBookmark = {
                                     repository.toggleBookmark(movie.url, info?.title ?: movie.title, movie)
                                 },
                                 onMagnets = { showMagnets = true },
+                                onMagnet = ::selectMagnet,
                                 onWebsite = { url -> if (valid(url)) openWeb(url) },
                                 onCategory = { url -> openCategory(url) },
                                 onRelated = { card -> openMovie(card) }
@@ -435,8 +444,6 @@ class CatalogActivity : ComponentActivity() {
                     val origin = page.url.takeIf { valid(it) }
                     val magnets = resourceState.prioritize(
                         page.snapshot?.magnets.orEmpty().filter { origin != null && it.pageUrl == origin }, resourceSettings.ltxFirst)
-                    var selectedMagnet by remember { mutableStateOf<Magnet?>(null) }
-                    var openError by remember { mutableStateOf(false) }
                     ModalBottomSheet(onDismissRequest = {
                         selectedMagnet = null
                         showMagnets = false
@@ -451,26 +458,14 @@ class CatalogActivity : ComponentActivity() {
                             }
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 items(magnets, key = { it.uri }) { magnet ->
-                                    ListItem(
-                                        headlineContent = { Text(MagnetTools.displayName(magnet), maxLines = 3) },
-                                        trailingContent = {
-                                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                                ResourceBadges(resourceState.flags(magnet))
-                                                Icon(Icons.Default.ChevronRight, contentDescription = "打开操作")
-                                            }
-                                        },
-                                        modifier = Modifier.clickable {
-                                            diagnostics.event("resource_select")
-                                            selectedMagnet = magnet
-                                            openError = false
-                                        }
-                                    )
+                                    MagnetResourceRow(magnet, resourceState.flags(magnet), onClick = { selectMagnet(magnet) })
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
                         }
                     }
-                    selectedMagnet?.let { magnet ->
+                }
+                selectedMagnet?.let { magnet ->
                         AlertDialog(
                             onDismissRequest = { selectedMagnet = null },
                             title = { Text("磁力链接") },
@@ -523,7 +518,6 @@ class CatalogActivity : ComponentActivity() {
                             }
                         )
                     }
-                }
                 }
             }
         }

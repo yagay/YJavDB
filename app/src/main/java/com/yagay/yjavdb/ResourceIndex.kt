@@ -60,10 +60,21 @@ internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMa
         return ResourceFlags(LtxMetadata.qualified(item) || (hash != null && hash in knownLtx),
             hash?.let(::owns) == true)
     }
+    /** Show every known LTX, or the first three original rows if no LTX.
+     * Expansion only appends the remaining rows. */
+    fun detailMagnets(items: List<Magnet>): DetailMagnetRows {
+        val (ltx, rest) = items.partition { flags(it).ltx }
+        return if (ltx.isNotEmpty()) DetailMagnetRows(ltx,rest)
+            else DetailMagnetRows(items.take(3),items.drop(3))
+    }
     fun prioritize(items: List<Magnet>, enabled: Boolean): List<Magnet> {
         if (!enabled) return items
         val (marked, rest) = items.partition { flags(it).ltx }
         return marked + rest
     }
+}
+internal data class DetailMagnetRows(val primary: List<Magnet>, val additional: List<Magnet>) {
+    val count: Int get() = primary.size + additional.size
+    fun visible(expanded: Boolean): List<Magnet> = if (expanded) primary + additional else primary
 }
 internal val LocalResourceState = staticCompositionLocalOf { ResourceState() }

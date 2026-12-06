@@ -27,6 +27,25 @@ class LtxMetadataTest {
         assertEquals(listOf(rows[1],rows[3],rows[0],rows[2]),state.prioritize(rows,true))
         assertEquals(rows,state.prioritize(rows,false))
     }
+    @Test fun detailShowsAllLtxOrThreeAndAppendsRemainingRows() {
+        fun row(index: Int, name: String): Magnet =
+            Magnet("magnet:?xt=urn:btih:" + index.toString(16).padStart(40,'0'), name, "")
+        val rows = (1..6).map { row(it, "file-" + it) }
+        val state = ResourceState()
+        val ordinary = state.detailMagnets(rows)
+        assertEquals(rows.take(3),ordinary.visible(false))
+        assertEquals(rows,ordinary.visible(true))
+        assertEquals(0,state.detailMagnets(emptyList()).count)
+        assertTrue(state.detailMagnets(rows.take(2)).additional.isEmpty())
+        val historicalHash = MagnetTools.hash(rows[4].uri)!!
+        val marked = rows.toMutableList().apply { this[1] = this[1].copy(name = "file-LTX") }
+        val cached = ResourceState(mapOf("/v/test" to WorkEvidence(setOf(historicalHash),setOf(historicalHash))))
+        val grouped = cached.detailMagnets(marked)
+        assertEquals(listOf(marked[1],marked[4]),grouped.visible(false))
+        assertEquals(listOf(marked[1],marked[4],marked[0],marked[2],marked[3],marked[5]),grouped.visible(true))
+        assertEquals(marked.size,grouped.count)
+        assertTrue(cached.detailMagnets(listOf(marked[1],marked[4])).additional.isEmpty())
+    }
     @Test fun evidencePreservesLtxBeforeDedup() {
         val result = WorkEvidence.from(listOf(Magnet(uri, "LTX", ""), Magnet(uri, "other", "2 GB")))
         assertEquals(setOf(hash), result.ltx)

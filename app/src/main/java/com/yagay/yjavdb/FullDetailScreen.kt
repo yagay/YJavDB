@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -30,10 +31,10 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullDetailScreen(
-    movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnetCount: Int,
+    movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>, magnetsLoading: Boolean,
     detailStatus: String, onRetry: () -> Unit,
     bookmarked: Boolean, userAgent: String,
-    onBookmark: () -> Unit, onMagnets: () -> Unit, onWebsite: (String) -> Unit,
+    onBookmark: () -> Unit, onMagnets: () -> Unit, onMagnet: (Magnet) -> Unit, onWebsite: (String) -> Unit,
     onCategory: (String) -> Unit, onRelated: (MovieCard) -> Unit,
 ) {
     val context = LocalContext.current
@@ -46,6 +47,9 @@ fun FullDetailScreen(
     val recommendations = extras?.recommendations.orEmpty()
     val related = extras?.related.orEmpty()
     val imageLinks = extras?.previews.orEmpty()
+    val resources = LocalResourceState.current
+    val magnetRows = remember(magnets,resources) { resources.detailMagnets(magnets) }
+    var magnetsExpanded by rememberSaveable(movie.url) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
     LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -169,6 +173,28 @@ fun FullDetailScreen(
                 }
             }
         }
+        // Render resources in the same lazy list immediately below previews.
+        item(key = "detail-magnets-header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("磁力资源 · " + magnetRows.count, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+                if (magnetRows.count == 0) {
+                    Text(if (magnetsLoading) "正在读取磁力资源…" else "当前暂无可读取的磁力链接。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        items(magnetRows.visible(magnetsExpanded), key = { "detail-magnet:" + it.uri }) { magnet ->
+            MagnetResourceRow(magnet, resources.flags(magnet), onClick = { onMagnet(magnet) })
+        }
+        if (magnetRows.additional.isNotEmpty()) {
+            item(key = "detail-magnets-expand") {
+                OutlinedButton(onClick = { magnetsExpanded = !magnetsExpanded },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (magnetsExpanded) "收起其他磁力" else "展开其他磁力（" + magnetRows.additional.size + "）")
+                }
+            }
+        }
         if (recommendations.isNotEmpty()) {
             item {
                 Text("你可能也喜欢 · " + recommendations.size,
@@ -239,7 +265,7 @@ fun FullDetailScreen(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)) {
                 Icon(Icons.Default.Link, contentDescription = null)
                 Spacer(Modifier.width(5.dp))
-                Text("磁力资源 · " + magnetCount)
+                Text("磁力资源 · " + magnetRows.count)
             }
         }
     }
