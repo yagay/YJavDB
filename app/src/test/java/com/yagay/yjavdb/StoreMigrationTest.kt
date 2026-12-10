@@ -221,15 +221,32 @@ class StoreMigrationTest {
     @Test fun upgradeFromFourKeepsSavedNamesAndMetadata() {
         val old = object : SQLiteOpenHelper(context,"catalog.db",null,4) {
             override fun onCreate(db: SQLiteDatabase) {
+                // V4 already contained the history and bookmark tables from V1.
+                db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
                 db.execSQL("CREATE TABLE magnets(uri TEXT PRIMARY KEY,label TEXT NOT NULL,size TEXT,page_url TEXT,added INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE work_metadata(work_key TEXT PRIMARY KEY, cover TEXT NOT NULL, code TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
+                db.execSQL("CREATE INDEX work_evidence_hash ON work_evidence(hash)")
+                db.execSQL("CREATE TABLE resource_observation(work_key TEXT PRIMARY KEY, checked INTEGER NOT NULL, positive INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX resource_observation_checked ON resource_observation(checked DESC, work_key)")
             }
             override fun onUpgrade(db: SQLiteDatabase,oldVersion: Int,newVersion: Int) = error("unexpected")
         }
         val uri = "magnet:?xt=urn:btih:$hash&dn=Sample%20File"
         old.writableDatabase.execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)",arrayOf(uri,"copy","1 MB",url,1))
+        old.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf(url,"visited",2L))
+        old.writableDatabase.execSQL("INSERT INTO bookmarks VALUES(?,?,?)",arrayOf(url,"saved",3L))
         old.close()
         Store(context).use { store ->
             assertEquals(9,store.writableDatabase.version)
+            assertEquals("visited",store.pages("history").single().title)
+            assertEquals("saved",store.pages("bookmarks").single().title)
+            assertEquals(setOf("/v/example"),store.visitedWorks())
+            val indexes = store.readableDatabase.rawQuery("SELECT name FROM sqlite_master WHERE type='index'",null).use { cursor ->
+                buildSet { while(cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue(indexes.containsAll(setOf("history_order","bookmarks_order","magnets_order")))
             assertEquals("Sample File",MagnetTools.displayName(store.magnets().single()))
             store.saveMagnet(Magnet(uri,"LTX","1 MB",url,"Sample File"))
             assertEquals("Sample File",store.magnets().single().name)
