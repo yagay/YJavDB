@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "", val date: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8) {
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -20,6 +20,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
         upgradeTo6(db)
         upgradeTo7(db)
         upgradeTo8(db)
+        upgradeTo9(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
@@ -29,6 +30,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
         if (oldVersion < 6) upgradeTo6(db)
         if (oldVersion < 7) upgradeTo7(db)
         if (oldVersion < 8) upgradeTo8(db)
+        if (oldVersion < 9) upgradeTo9(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -68,6 +70,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
             buildSet { while(cursor.moveToNext()) add(cursor.getString(1)) }
         }
         if ("source_date" !in columns) db.execSQL("ALTER TABLE magnets ADD COLUMN source_date TEXT NOT NULL DEFAULT ''")
+    }
+    private fun upgradeTo9(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS history_order ON history(visited DESC,url DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS bookmarks_order ON bookmarks(added DESC,url DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS magnets_order ON magnets(added DESC,uri DESC)")
     }
     private fun insertVisited(db: SQLiteDatabase,key: String,at: Long) {
         val values = ContentValues().apply { put("work_key",key); put("first_visited",at) }
@@ -172,9 +179,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
         val keys = pages.mapNotNull { workKey(it.url) }.distinct()
         if (keys.isEmpty()) return pages
         val entries = HashMap<String, Pair<String, String>>()
-        val placeholders = keys.joinToString(",") { "?" }
-        readableDatabase.rawQuery("SELECT work_key,cover,code FROM work_metadata WHERE work_key IN ($placeholders)", keys.toTypedArray()).use {
-            while (it.moveToNext()) entries[it.getString(0)] = it.getString(1) to it.getString(2)
+        keys.chunked(100).forEach { batch ->
+            val placeholders = batch.joinToString(",") { "?" }
+            readableDatabase.rawQuery("SELECT work_key,cover,code FROM work_metadata WHERE work_key IN ($placeholders)", batch.toTypedArray()).use {
+                while (it.moveToNext()) entries[it.getString(0)] = it.getString(1) to it.getString(2)
+            }
         }
         return pages.map { page ->
             entries[workKey(page.url)]?.let { page.copy(cover = it.first, code = it.second) } ?: page
@@ -207,9 +216,30 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
     fun pages(table: String): List<Page> {
         require(table == "history" || table == "bookmarks")
         val timestamp = if (table == "history") "visited" else "added"
-        return readableDatabase.rawQuery("SELECT url,title,$timestamp FROM $table ORDER BY $timestamp DESC LIMIT 500", null).use { cursor ->
-            buildList { while (cursor.moveToNext()) add(Page(cursor.getString(0), cursor.getString(1), cursor.getLong(2))) }
-        }.let(::metadata)
+        // Read the complete local index in bounded, stable keyset batches.
+        // The secondary URL key prevents dropped rows with equal timestamps.
+        return buildList {
+            var last: Page? = null
+            while (true) {
+                val anchor = last
+                val where = if (anchor == null) "" else " WHERE ($timestamp < ? OR ($timestamp = ? AND url < ?))"
+                val args = anchor?.let { arrayOf(it.visitedAt.toString(),it.visitedAt.toString(),it.url) }
+                val batch = readableDatabase.rawQuery("SELECT url,title,$timestamp FROM $table$where ORDER BY $timestamp DESC,url DESC LIMIT 100",args).use { cursor ->
+                    buildList { while(cursor.moveToNext()) add(Page(cursor.getString(0),cursor.getString(1),cursor.getLong(2))) }
+                }
+                addAll(metadata(batch))
+                if (batch.size < 100) break
+                last = batch.last()
+            }
+        }
+    }
+    fun page(table: String, url: String): Page? {
+        require(table == "history" || table == "bookmarks")
+        val timestamp = if (table == "history") "visited" else "added"
+        val row = readableDatabase.rawQuery("SELECT url,title,$timestamp FROM $table WHERE url=?",arrayOf(url)).use { cursor ->
+            if(cursor.moveToFirst()) Page(cursor.getString(0),cursor.getString(1),cursor.getLong(2)) else null
+        }
+        return row?.let { metadata(listOf(it)).single() }
     }
     fun saveMagnet(item: Magnet) {
         val sourceDate = MagnetTools.sourceDate(item.date).ifBlank {
@@ -225,7 +255,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 8)
         }
         writableDatabase.insertWithOnConflict("magnets", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
-    fun magnets(): List<Magnet> = readableDatabase.rawQuery(
-        "SELECT uri,label,size,page_url,display_name,source_date FROM magnets ORDER BY added DESC LIMIT 500", null
-    ).use { cursor -> buildList { while (cursor.moveToNext()) add(Magnet(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "", cursor.getString(3) ?: "", cursor.getString(4) ?: "", cursor.getString(5) ?: "")) } }
+    private fun readMagnet(cursor: android.database.Cursor) = Magnet(cursor.getString(0),cursor.getString(1),cursor.getString(2).orEmpty(),cursor.getString(3).orEmpty(),cursor.getString(4).orEmpty(),cursor.getString(5).orEmpty())
+    fun magnet(uri: String): Magnet? = readableDatabase.rawQuery(
+        "SELECT uri,label,size,page_url,display_name,source_date FROM magnets WHERE uri=?",arrayOf(uri)
+    ).use { if(it.moveToFirst()) readMagnet(it) else null }
+    fun magnets(): List<Magnet> = buildList {
+        var last: Pair<Long,String>? = null
+        while(true) {
+            val anchor = last
+            val where = if(anchor == null) "" else " WHERE (added < ? OR (added = ? AND uri < ?))"
+            val args = anchor?.let { arrayOf(it.first.toString(),it.first.toString(),it.second) }
+            var count = 0
+            readableDatabase.rawQuery("SELECT uri,label,size,page_url,display_name,source_date,added FROM magnets$where ORDER BY added DESC,uri DESC LIMIT 100",args).use { cursor ->
+                while(cursor.moveToNext()) {
+                    add(readMagnet(cursor))
+                    last = cursor.getLong(6) to cursor.getString(0)
+                    count++
+                }
+            }
+            if(count < 100) break
+        }
+    }
 }

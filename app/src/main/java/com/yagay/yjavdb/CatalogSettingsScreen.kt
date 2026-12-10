@@ -44,8 +44,8 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
     defaultFilter: DefaultFilter?, resumeBrowsing: Boolean, onResumeBrowsing: (Boolean) -> Unit,
     onClearBrowseResume: () -> Unit, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
-    onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit) {
-    var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if(historyAnchor!=null&&db.history.any{it.url==historyAnchor})"history" else "account") }
+    onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit, onOpenHistory: () -> Unit) {
+    var openSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("account") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(CatalogStyle.pagePadding)) {
         item {
             SettingsSection("账号", openSection == "account", { openSection = if (openSection == "account") "" else "account" }) {
@@ -120,14 +120,11 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
                 supportingContent = { Text(listOf(item.size,item.date).filter { it.isNotBlank() }.joinToString(" · ")) }, modifier = Modifier.clickable { onCopy(item) })
         }
         item {
-            SettingsSection("浏览历史 · " + db.history.size, openSection == "history",
-                { openSection = if (openSection == "history") "" else "history" }) {}
-        }
-        if (openSection == "history") items(db.history, key = { it.url }) { item ->
-            SavedPageRow(item,userAgent) {
-                if (sameMoviePage(item.url,item.url)) onOpenMovie(MovieCard(item.url,item.title,item.code,item.cover))
-                else onOpenCategory(item.url)
-            }
+            ListItem(headlineContent = { Text("浏览历史 · " + db.history.size) },
+                supportingContent = { Text("封面浏览、115 / LTX 筛选") },
+                leadingContent = { Icon(Icons.Default.History,null) },
+                trailingContent = { Icon(Icons.Default.ChevronRight,null) },
+                modifier = Modifier.clickable(onClick = onOpenHistory))
         }
     }
 }

@@ -52,7 +52,9 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             store.history(url, title)
             val key = workKey(url)
             val previous = mutable.value
-            mutable.value = previous.copy(history = store.pages("history"),
+            val entry = store.page("history",url)
+            mutable.value = previous.copy(history = if(entry == null) previous.history else
+                (listOf(entry) + previous.history.filterNot { it.url == url }).sortedWith(compareByDescending<Page> { it.visitedAt }.thenByDescending { it.url }),
                 visitedWorks = if (key == null || key in previous.visitedWorks) previous.visitedWorks else previous.visitedWorks + key)
             if (key != null && key !in previous.visitedWorks) diagnostics.event("visited_work_saved")
         }
@@ -62,14 +64,21 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         if (card != null) store.rememberMetadata(card)
         if (store.hasBookmark(url)) { store.removeBookmark(url); diagnostics.event("bookmark_remove") }
         else { store.bookmark(url, title); diagnostics.event("bookmark_add") }
-        mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"))
+        val entry = store.page("bookmarks",url)
+        val rest = mutable.value.bookmarks.filterNot { it.url == url }
+        mutable.value = mutable.value.copy(bookmarks = if(entry == null) rest else
+            (listOf(entry) + rest).sortedWith(compareByDescending<Page> { it.visitedAt }.thenByDescending { it.url }))
     }
     fun observe(snapshot: PageSnapshot, mirror: Y115Snapshot = Y115Snapshot()) = work("observe") {
         if (snapshot.blocked || snapshot.kind != PageKind.DETAIL) return@work
         val key = workKey(snapshot.url) ?: return@work
         snapshot.details?.let {
             store.rememberMetadata(MovieCard(it.url,it.title,it.code,it.cover))
-            mutable.value = mutable.value.copy(history = store.pages("history"), bookmarks = store.pages("bookmarks"))
+            fun updateMetadata(pages: List<Page>) = pages.map { existing ->
+                if(workKey(existing.url) == key) existing.copy(
+                    cover = it.cover.ifBlank { existing.cover }, code = it.code.ifBlank { existing.code }) else existing
+            }
+            mutable.value = mutable.value.copy(history = updateMetadata(mutable.value.history), bookmarks = updateMetadata(mutable.value.bookmarks))
         }
         val rows = snapshot.magnetRows.orEmpty()
         if (rows.isNotEmpty()) {
@@ -134,6 +143,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     fun saveMagnet(magnet: Magnet) = work("save_resource") {
         if (MagnetTools.hash(magnet.uri) == null) return@work
         store.saveMagnet(magnet)
-        mutable.value = mutable.value.copy(magnets = store.magnets())
+        val entry = store.magnet(magnet.uri) ?: return@work
+        mutable.value = mutable.value.copy(magnets = listOf(entry) + mutable.value.magnets.filterNot { it.uri == entry.uri })
     }
 }

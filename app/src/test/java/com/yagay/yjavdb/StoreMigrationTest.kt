@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals(setOf("/v/example"),store.visitedWorks())
@@ -84,7 +84,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
         }
@@ -99,7 +99,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 3
         }
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             store.pruneObservations(now)
             assertEquals(setOf("/v/recent"),store.loadObservations().keys)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
@@ -112,7 +112,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 5
         }
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             store.writeOwnedEvidence(mapOf(hash to setOf("saved")))
             store.writeOwnedEvidence(mapOf(hash to setOf("played","invalid")))
             store.recordObservation("/v/example",ResourceObservation(1000,true))
@@ -131,7 +131,7 @@ class StoreMigrationTest {
             store.history("https://javdb.com/tags","category")
             store.history("https://javdb.com/v/item0?page=1","same")
             assertEquals(511,store.visitedWorks().size)
-            assertEquals(500,store.pages("history").size)
+            assertEquals(513,store.pages("history").size)
             store.clearObservations()
         }
         Store(context).use { store ->
@@ -143,6 +143,29 @@ class StoreMigrationTest {
             assertEquals(1f,appearance.imageAlpha("https://javdb.com/v/new"),0f)
         }
     }
+    @Test fun completeLocalIndexHandlesEqualTimestampsAndMoreThan500Rows() {
+        Store(context).use { store ->
+            val db = store.writableDatabase
+            db.beginTransaction()
+            try {
+                for(i in 0 until 1105) {
+                    val u = "https://javdb.com/v/row$i"
+                    db.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf(u,"history",1L))
+                    db.execSQL("INSERT INTO bookmarks VALUES(?,?,?)",arrayOf(u,"saved",1L))
+                    db.execSQL("INSERT INTO magnets(uri,label,size,page_url,added) VALUES(?,?,?,?,?)",arrayOf("uri$i","sample","1 MB",u,1L))
+                    db.execSQL("INSERT INTO work_metadata VALUES(?,?,?)",arrayOf("/v/row$i","cover","code$i"))
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+            val history = store.pages("history")
+            assertEquals(1105,history.size)
+            assertEquals(1105,history.map { it.url }.toSet().size)
+            assertTrue(history.all { it.code.isNotBlank() })
+            assertEquals(1105,store.pages("bookmarks").size)
+            assertEquals(1105,store.magnets().size)
+            assertEquals("code0",store.page("history","https://javdb.com/v/row0")?.code)
+        }
+    }
     @Test fun upgradeFromSixMigratesAllHistoryAndMarksSurviveHistoryDeletion() {
         Store(context).use { store ->
             store.writableDatabase.execSQL("DROP TABLE visited_work")
@@ -152,7 +175,7 @@ class StoreMigrationTest {
             store.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf("https://javdb.com/tags","list",3L))
         }
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             assertEquals(setOf("/v/example"),store.visitedWorks())
             store.history("https://javdb.com/v/new","new")
             store.history("https://javdb.com/v/new","again")
@@ -185,7 +208,7 @@ class StoreMigrationTest {
             }
         }
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             assertEquals("",store.magnets().single().date)
             assertEquals(uri,store.magnets().single().uri)
             assertEquals("sample",store.magnets().single().label)
@@ -206,7 +229,7 @@ class StoreMigrationTest {
         old.writableDatabase.execSQL("INSERT INTO magnets VALUES(?,?,?,?,?)",arrayOf(uri,"copy","1 MB",url,1))
         old.close()
         Store(context).use { store ->
-            assertEquals(8,store.writableDatabase.version)
+            assertEquals(9,store.writableDatabase.version)
             assertEquals("Sample File",MagnetTools.displayName(store.magnets().single()))
             store.saveMagnet(Magnet(uri,"LTX","1 MB",url,"Sample File"))
             assertEquals("Sample File",store.magnets().single().name)

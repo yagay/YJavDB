@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -223,6 +224,10 @@ class CatalogActivity : ComponentActivity() {
                 var nextPageError by remember { mutableStateOf<String?>(null) }
                 var savedAnchor by remember { mutableStateOf<String?>(null) }
                 var historyAnchor by remember { mutableStateOf<String?>(null) }
+                var historyOpen by rememberSaveable { mutableStateOf(false) }
+                var historyOwned by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
+                var historyLtx by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
+                val historyGrid = rememberLazyGridState()
                 fun clearSequence(){detailSequence=null;pendingNextRoute=null;nextPageError=null}
                 var webDetail by ui.webDetail
                 var webMode by ui.webMode
@@ -555,6 +560,7 @@ class CatalogActivity : ComponentActivity() {
                             else nativePage(browser.url ?: page.url)
                         }
                         selected != null -> goBackInSite()
+                        tab == PageTab.MINE && historyOpen -> { historyOpen = false; historyAnchor = null }
                         !defaultRoot && tab == PageTab.LIST && !showDirectory &&
                             Uri.parse(page.url).path?.trimEnd('/') == "/tags" -> showDirectory = true
                         tab == PageTab.SAVED || tab == PageTab.MINE ||
@@ -564,7 +570,11 @@ class CatalogActivity : ComponentActivity() {
                 }
                 Scaffold(
                     topBar = {
-                        CatalogTopBar(tab, loginMode.value, webMode, webDetail, selected != null,
+                        if (tab == PageTab.MINE && historyOpen && selected == null && !webMode && !webDetail && !loginMode.value && !page.rendererGone) {
+                            TopAppBar(title = { Text("浏览历史") }, navigationIcon = {
+                                IconButton(onClick = { historyOpen = false; historyAnchor = null }) { Icon(Icons.Default.ArrowBack,"返回") }
+                            })
+                        } else CatalogTopBar(tab, loginMode.value, webMode, webDetail, selected != null,
                             page.rendererGone, page.loading, onRestore = web::reload, onFinishLogin = ::finishLogin,
                             onNative = { nativePage(browser.url ?: page.url) }, onBack = ::goBackInSite,
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { webDetail = true },
@@ -573,12 +583,12 @@ class CatalogActivity : ComponentActivity() {
                             onRefresh = ::manualRefresh, onMagnets = { showMagnets = true })
                     },
                     bottomBar = {
-                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
+                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null && !(tab == PageTab.MINE && historyOpen))
                             CatalogBottomBar(tab) { item ->
                                 resetSkip()
                                 clearSequence()
                                 if(item!=PageTab.SAVED)savedAnchor=null
-                                if(item!=PageTab.MINE)historyAnchor=null
+                                if(item!=PageTab.MINE){historyAnchor=null;historyOpen=false}
                                 ui.selectTab(item)
                                 when (item) {
                                     PageTab.HOME -> openDefaultHome()
@@ -702,7 +712,14 @@ class CatalogActivity : ComponentActivity() {
                             }
                             PageTab.MINE -> {
                                 LaunchedEffect(tab) { repository.refresh() }
-                                CatalogSettingsScreen(db, linked, mobilePage, page.loading,
+                                if (historyOpen) HistoryCatalogScreen(
+                                    pages = db.history, resources = resourceState, columns = coverColumns,
+                                    userAgent = browser.settings.userAgentString, state = historyGrid,
+                                    owned = HistoryPresence.valueOf(historyOwned), ltx = HistoryPresence.valueOf(historyLtx),
+                                    onOwned = { historyOwned = it.name }, onLtx = { historyLtx = it.name },
+                                    onMovie = { card, visible -> openSavedMovie(card,visible,PageTab.MINE) },
+                                    onCategory = { historyOpen = false; openCategory(it) }
+                                ) else CatalogSettingsScreen(db, linked, mobilePage, page.loading,
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     preview = preview,
                                     swipeDetails = swipeDetails, crossPageDetails = crossPageDetails,
@@ -737,7 +754,8 @@ class CatalogActivity : ComponentActivity() {
                                         web.reload()
                                     }, onDiagnostics = ::exportStructureReport, diagnostics = diagnostics, onOpenMovie = { card -> openSavedMovie(card,db.history,PageTab.MINE) }, onOpenCategory = ::openCategory,
                                     onCopy = { item -> diagnostics.event("resource_copy"); getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) })
+                                        .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) },
+                                    onOpenHistory = { historyOpen = true })
                             }
                         }
                     }
