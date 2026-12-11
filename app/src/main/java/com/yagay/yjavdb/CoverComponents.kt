@@ -68,16 +68,22 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
 }
 
 @Composable
-internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier) {
+internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier, onOpenOwned: (() -> Unit)? = null) {
     if (!flags.ltx && !flags.owned) return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(CatalogStyle.badgeGap)) {
         if (flags.ltx) Surface(color = Color(0xFF405C95), shape = RoundedCornerShape(CatalogStyle.badgeRadius)) {
             Text("LTX", color = Color.White, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
         }
-        if (flags.owned) Surface(color = Color(0xFF287A43), shape = RoundedCornerShape(CatalogStyle.badgeRadius)) {
-            Text("115", color = Color.White, fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+        if (flags.owned) {
+            val shape = RoundedCornerShape(CatalogStyle.badgeRadius)
+            if (onOpenOwned != null) Surface(onClick = onOpenOwned, color = Color(0xFF287A43), shape = shape) {
+                Text("115 ↗", color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            } else Surface(color = Color(0xFF287A43), shape = shape) {
+                Text("115", color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+            }
         }
     }
 }
