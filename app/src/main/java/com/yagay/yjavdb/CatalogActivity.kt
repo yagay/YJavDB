@@ -233,6 +233,14 @@ class CatalogActivity : ComponentActivity() {
                 var webMode by ui.webMode
                 var webAddress by ui.webAddress
                 var showMagnets by ui.showMagnets
+                val detailResourceKey = selected?.url?.let(::workKey)
+                var autoMagnetsHandled by remember(detailResourceKey) { mutableStateOf(false) }
+                var autoMagnetsOnly by remember(detailResourceKey) { mutableStateOf(false) }
+                fun showAllMagnets() {
+                    autoMagnetsHandled = true
+                    autoMagnetsOnly = false
+                    showMagnets = true
+                }
                 var selectedMagnet by remember(page.url, selected?.url) { mutableStateOf<Magnet?>(null) }
                 fun openMagnet(magnet: Magnet) {
                     diagnostics.event("resource_select")
@@ -546,6 +554,22 @@ class CatalogActivity : ComponentActivity() {
                         showNativeRoute(page.url)
                     }
                 }
+                // Only the currently displayed native detail may open the sheet automatically.
+                val currentDetailMagnets = page.snapshot?.takeIf { snapshot ->
+                    selected?.url?.let { sameMoviePage(snapshot.url, it) && sameMoviePage(page.url, it) } == true &&
+                        !snapshot.blocked
+                }?.magnets.orEmpty().filter { it.pageUrl == page.url }
+                val hasDetailLtx = currentDetailMagnets.any { resourceState.flags(it).ltx }
+                val canAutoShowMagnets = detailResourceKey != null && !webMode && !webDetail &&
+                    !loginMode.value && !page.rendererGone && !page.stale && page.error == null &&
+                    !page.loading && foreground && !showFilters && !showSiteMenu
+                LaunchedEffect(detailResourceKey, page.url, hasDetailLtx, canAutoShowMagnets, showMagnets) {
+                    if (canAutoShowMagnets && hasDetailLtx && !autoMagnetsHandled && !showMagnets) {
+                        autoMagnetsHandled = true
+                        autoMagnetsOnly = true
+                        showMagnets = true
+                    }
+                }
                 val defaultRoot = savedFilter.value?.let {
                     DefaultFilter.sameDestination(page.url,it.url) && !showDirectory &&
                         tab == resolveNativeRoute(it.url,PageTab.HOME,false,null,null,true).tab
@@ -580,7 +604,7 @@ class CatalogActivity : ComponentActivity() {
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { webDetail = true },
                             onFilter = { showFilters = true }, onSearch = { ui.selectTab(PageTab.SEARCH) },
                             onLogin = ::openLogin, onWeb = { openWeb(page.url) }, onDiagnostics = ::exportStructureReport,
-                            onRefresh = ::manualRefresh, onMagnets = { showMagnets = true })
+                            onRefresh = ::manualRefresh, onMagnets = ::showAllMagnets)
                     },
                     bottomBar = {
                         if (!page.rendererGone && !loginMode.value && !webMode && selected == null && !(tab == PageTab.MINE && historyOpen))
@@ -648,7 +672,7 @@ class CatalogActivity : ComponentActivity() {
                                     }
                                     startActivity(Intent.createChooser(share, "分享"))
                                 }, enabled = valid(url)) { Text("分享") }
-                                Button(onClick = { showMagnets = true }, modifier = Modifier.weight(1f)) {
+                                Button(onClick = ::showAllMagnets, modifier = Modifier.weight(1f)) {
                                     Icon(Icons.Default.Link, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
                                     Text("磁力")
@@ -665,15 +689,12 @@ class CatalogActivity : ComponentActivity() {
                                 detailStatus = page.detailStatus,
                                 onRetry = web::reload,
                                 magnets = page.snapshot?.takeIf { sameMoviePage(it.url, item.url) && !it.blocked }?.magnets.orEmpty(),
-                                magnetsLoading = page.loading,
                                 bookmarked = db.bookmarks.any { it.url == item.url },
                                 userAgent = browser.settings.userAgentString,
                                 onBookmark = {
                                     repository.toggleBookmark(item.url, info?.title ?: item.title, item)
                                 },
-                                onMagnets = { showMagnets = true },
-                                onMagnet = ::openMagnet,
-                                onMagnetLongPress = ::magnetOptions,
+                                onMagnets = ::showAllMagnets,
                                 onCategory = { url -> openCategory(url) },
                                 onRelated = { card -> openMovie(card) }
                             )
@@ -785,7 +806,14 @@ class CatalogActivity : ComponentActivity() {
                     val origin = page.url.takeIf { valid(it) }
                     val magnets = resourceState.prioritize(
                         page.snapshot?.magnets.orEmpty().filter { origin != null && it.pageUrl == origin }, resourceSettings.ltxFirst)
-                    ModalBottomSheet(onDismissRequest = {
+                    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                    var showAll by remember { mutableStateOf(!autoMagnetsOnly) }
+                    LaunchedEffect(sheetState.currentValue) {
+                        if (sheetState.currentValue == SheetValue.Expanded) showAll = true
+                    }
+                    val visibleMagnets = if (showAll || !autoMagnetsOnly)
+                        magnets else magnets.filter { resourceState.flags(it).ltx }
+                    ModalBottomSheet(sheetState = sheetState, onDismissRequest = {
                         selectedMagnet = null
                         showMagnets = false
                     }) {
@@ -798,7 +826,7 @@ class CatalogActivity : ComponentActivity() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                items(magnets, key = { it.uri }) { magnet ->
+                                items(visibleMagnets, key = { it.uri }) { magnet ->
                                     MagnetResourceRow(magnet, resourceState.flags(magnet), onClick = { openMagnet(magnet) }, onLongClick = { magnetOptions(magnet) })
                                 }
                             }
