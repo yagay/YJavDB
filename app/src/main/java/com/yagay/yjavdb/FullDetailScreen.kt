@@ -25,6 +25,8 @@ fun FullDetailScreen(
     detailStatus: String, onRetry: () -> Unit,
     bookmarked: Boolean, userAgent: String,
     onBookmark: () -> Unit, onMagnets: () -> Unit,
+    showResourceSheet: Boolean, ltxOnlyOnOpen: Boolean, ltxFirst: Boolean, sheetMagnets: List<Magnet>,
+    onDismissResources: () -> Unit, onMagnet: (Magnet) -> Unit, onMagnetLongPress: (Magnet) -> Unit,
     onCategory: (String) -> Unit, onRelated: (MovieCard) -> Unit,
 ) {
     var fullImage by remember { mutableStateOf<String?>(null) }
@@ -44,7 +46,17 @@ fun FullDetailScreen(
     val related = extras?.related.orEmpty()
     val imageLinks = extras?.previews.orEmpty()
     Column(Modifier.fillMaxSize()) {
-    LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+    DetailResourceSheet(
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        visible = showResourceSheet,
+        ltxOnlyOnOpen = ltxOnlyOnOpen,
+        ltxFirst = ltxFirst,
+        magnets = sheetMagnets,
+        onDismiss = onDismissResources,
+        onMagnet = onMagnet,
+        onMagnetLongPress = onMagnetLongPress
+    ) { bodyModifier ->
+    LazyColumn(modifier = bodyModifier, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -169,6 +181,7 @@ fun FullDetailScreen(
                 }
             }
         }
+    }
     }
     Surface(tonalElevation = 3.dp, shadowElevation = 4.dp) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
