@@ -40,7 +40,7 @@ private val light = lightColorScheme(primary = Color(0xFF4A8C2A), background = C
 private val dark = darkColorScheme(primary = Color(0xFF7CC24A), background = Color(0xFF121410))
 
 internal enum class PageTab(val title: String) {
-    HOME("首页"), LIST("分类"), RANK("排行"), SEARCH("搜索"), SAVED("收藏"), MINE("我的")
+    HOME("首页"), LIST("分类"), HISTORY("历史"), RANK("排行"), SEARCH("搜索"), SAVED("收藏"), MINE("我的")
 }
 
 class CatalogActivity : ComponentActivity() {
@@ -244,7 +244,6 @@ class CatalogActivity : ComponentActivity() {
                 var nextPageError by remember { mutableStateOf<String?>(null) }
                 var savedAnchor by remember { mutableStateOf<String?>(null) }
                 var historyAnchor by remember { mutableStateOf<String?>(null) }
-                var historyOpen by rememberSaveable { mutableStateOf(false) }
                 var historyOwned by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
                 var historyLtx by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
                 val historyGrid = rememberLazyGridState()
@@ -594,7 +593,7 @@ class CatalogActivity : ComponentActivity() {
                 LaunchedEffect(page.url, page.loading, webMode, webDetail, loginMode.value) {
                     if (detailSequence!=null && selected!=null) return@LaunchedEffect
                     if (!page.loading && !webMode && !webDetail && !loginMode.value &&
-                        (selected != null || tab != PageTab.SAVED && tab != PageTab.MINE && tab != PageTab.SEARCH) &&
+                        (selected != null || tab != PageTab.SAVED && tab != PageTab.HISTORY && tab != PageTab.MINE && tab != PageTab.SEARCH) &&
                         valid(page.url)) {
                         showNativeRoute(page.url)
                     }
@@ -632,21 +631,16 @@ class CatalogActivity : ComponentActivity() {
                         nativeDetail && showMagnets -> closeMagnets()
                         showFilters -> { showFilters = false }
                         selected != null -> goBackInSite()
-                        tab == PageTab.MINE && historyOpen -> { historyOpen = false; historyAnchor = null }
                         !defaultRoot && tab == PageTab.LIST && !showDirectory &&
                             Uri.parse(page.url).path?.trimEnd('/') == "/tags" -> showDirectory = true
-                        tab == PageTab.SAVED || tab == PageTab.MINE ||
+                        tab == PageTab.SAVED || tab == PageTab.HISTORY || tab == PageTab.MINE ||
                             tab == PageTab.LIST && showDirectory -> openDefaultHome()
                         else -> goBackInSite()
                     }
                 }
                 Scaffold(
                     topBar = {
-                        if (tab == PageTab.MINE && historyOpen && selected == null && !webMode && !webDetail && !loginMode.value && !page.rendererGone) {
-                            TopAppBar(title = { Text("浏览历史") }, navigationIcon = {
-                                IconButton(onClick = { historyOpen = false; historyAnchor = null }) { Icon(Icons.Default.ArrowBack,"返回") }
-                            })
-                        } else CatalogTopBar(tab, loginMode.value, webMode, webDetail, selected != null,
+                        CatalogTopBar(tab, loginMode.value, webMode, webDetail, selected != null,
                             page.rendererGone, page.loading, onRestore = web::reload, onFinishLogin = ::finishLogin,
                             onNative = { nativePage(browser.url ?: page.url) }, onBack = ::goBackInSite,
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { closeMagnets(); webDetail = true },
@@ -655,12 +649,11 @@ class CatalogActivity : ComponentActivity() {
                             onRefresh = ::manualRefresh, onMagnets = ::showAllMagnets)
                     },
                     bottomBar = {
-                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null && !(tab == PageTab.MINE && historyOpen))
+                        if (!page.rendererGone && !loginMode.value && !webMode && selected == null)
                             CatalogBottomBar(tab) { item ->
                                 resetSkip()
                                 clearSequence()
                                 if(item!=PageTab.SAVED)savedAnchor=null
-                                if(item!=PageTab.MINE){historyAnchor=null;historyOpen=false}
                                 ui.selectTab(item)
                                 when (item) {
                                     PageTab.HOME -> openDefaultHome()
@@ -672,7 +665,7 @@ class CatalogActivity : ComponentActivity() {
                     }
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)) {
-                        if (page.loading && !loginMode.value) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (page.loading && !loginMode.value && (tab != PageTab.HISTORY || selected != null || webMode)) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (!page.rendererGone && (webMode || webDetail) && !loginMode.value) {
                             CatalogBrowserBar(webAddress, { webAddress = it }, page.canGoBack, page.canGoForward,
                                 onBack = { browser.goBack() }, onForward = { browser.goForward() },
@@ -794,16 +787,20 @@ class CatalogActivity : ComponentActivity() {
                                 SavedCatalogScreen(db.bookmarks, hideOwned, resourceState, browser.settings.userAgentString,
                                     { card -> openSavedMovie(card,db.bookmarks.filterNot{hideOwned&&resourceState.flags(it.url).owned},PageTab.SAVED) }, ::openCategory, savedAnchor)
                             }
-                            PageTab.MINE -> {
+                            PageTab.HISTORY -> {
                                 LaunchedEffect(tab) { repository.refresh() }
-                                if (historyOpen) HistoryCatalogScreen(
+                                HistoryCatalogScreen(
                                     pages = db.history, resources = resourceState, columns = coverColumns,
                                     userAgent = browser.settings.userAgentString, state = historyGrid,
                                     owned = HistoryPresence.valueOf(historyOwned), ltx = HistoryPresence.valueOf(historyLtx),
                                     onOwned = { historyOwned = it.name }, onLtx = { historyLtx = it.name },
-                                    onMovie = { card, visible -> openSavedMovie(card,visible,PageTab.MINE) },
-                                    onCategory = { historyOpen = false; openCategory(it) }
-                                ) else CatalogSettingsScreen(db, linked, mobilePage, page.loading,
+                                    onMovie = { card, visible -> openSavedMovie(card,visible,PageTab.HISTORY) },
+                                    onCategory = ::openCategory
+                                )
+                            }
+                            PageTab.MINE -> {
+                                LaunchedEffect(tab) { repository.refresh() }
+                                CatalogSettingsScreen(db, linked, mobilePage, page.loading,
                                     browser.settings.userAgentString, link::update, link::refresh, ::openLogin, accountStatus,
                                     preview = preview,
                                     swipeDetails = swipeDetails, crossPageDetails = crossPageDetails,
@@ -839,10 +836,10 @@ class CatalogActivity : ComponentActivity() {
                                         model.clear(clearNavigation = true)
                                         navPrefs.edit().remove("sections_v1").remove("sections_v2").remove("sections_v3").remove("sections_v4").apply()
                                         web.reload()
-                                    }, onDiagnostics = ::exportStructureReport, diagnostics = diagnostics, onOpenMovie = { card -> openSavedMovie(card,db.history,PageTab.MINE) }, onOpenCategory = ::openCategory,
+                                    }, onDiagnostics = ::exportStructureReport, diagnostics = diagnostics, onOpenMovie = { card -> openSavedMovie(card,db.history,PageTab.HISTORY) }, onOpenCategory = ::openCategory,
                                     onCopy = { item -> diagnostics.event("resource_copy"); getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText("Magnet", item.uri)) },
-                                    onOpenHistory = { historyOpen = true })
+                                    onOpenHistory = { resetSkip(); clearSequence(); ui.selectTab(PageTab.HISTORY) })
                             }
                         }
                     }

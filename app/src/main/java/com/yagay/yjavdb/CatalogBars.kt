@@ -61,11 +61,12 @@ internal fun CatalogTopBar(tab: PageTab, login: Boolean, webMode: Boolean, webDe
 @Composable
 internal fun CatalogBottomBar(tab: PageTab, onSelect: (PageTab) -> Unit) {
     NavigationBar {
-        PageTab.entries.filter { it != PageTab.SEARCH }.forEach { item ->
-            NavigationBarItem(selected = tab == item, onClick = { onSelect(item) },
+        listOf(PageTab.HOME, PageTab.LIST, PageTab.HISTORY, PageTab.SAVED, PageTab.MINE).forEach { item ->
+            NavigationBarItem(selected = tab == item || (tab == PageTab.RANK && item == PageTab.LIST), onClick = { onSelect(item) },
                 icon = { Icon(when (item) {
                     PageTab.HOME -> Icons.Default.Home
                     PageTab.LIST -> Icons.Default.GridView
+                    PageTab.HISTORY -> Icons.Default.History
                     PageTab.RANK -> Icons.Default.EmojiEvents
                     PageTab.SEARCH -> Icons.Default.Search
                     PageTab.SAVED -> Icons.Default.Bookmark
