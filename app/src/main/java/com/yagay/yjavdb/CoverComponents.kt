@@ -68,6 +68,12 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
     }
 }
 
+internal fun ownedLocationColor(state: OwnedLocationState): Color = when(state) {
+    OwnedLocationState.RECENT -> Color(0xFF287A43)
+    OwnedLocationState.HISTORY -> Color(0xFF94620B)
+    OwnedLocationState.UNKNOWN -> Color(0xFF626262)
+}
+
 @Composable
 internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier, onOpenOwned: (() -> Unit)? = null, locationState: OwnedLocationState = OwnedLocationState.UNKNOWN) {
     if (!flags.ltx && !flags.owned) return
@@ -78,11 +84,7 @@ internal fun ResourceBadges(flags: ResourceFlags, modifier: Modifier = Modifier,
         }
         if (flags.owned) {
             val shape = RoundedCornerShape(CatalogStyle.badgeRadius)
-            val ownedColor = when(locationState){
-                OwnedLocationState.RECENT -> Color(0xFF287A43)
-                OwnedLocationState.HISTORY -> Color(0xFF94620B)
-                OwnedLocationState.UNKNOWN -> Color(0xFF626262)
-            }
+            val ownedColor = ownedLocationColor(locationState)
             if (onOpenOwned != null) Surface(onClick = onOpenOwned, color = ownedColor, shape = shape) {
                 Text("115 ↗", color = Color.White, fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
