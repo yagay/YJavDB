@@ -15,7 +15,17 @@ android {
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
  buildFeatures { compose = true; buildConfig = true }
- testOptions { unitTests.isIncludeAndroidResources = true }
+ testOptions {
+  unitTests.isIncludeAndroidResources = true
+  unitTests.all { test ->
+   test.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+   test.testLogging {
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    showCauses = true
+    showStackTraces = true
+   }
+  }
+ }
 }
 dependencies {
  implementation("androidx.activity:activity-compose:1.9.3")
