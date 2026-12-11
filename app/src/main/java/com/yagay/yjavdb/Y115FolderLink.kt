@@ -1,6 +1,13 @@
 package com.yagay.yjavdb
 
 import android.app.PendingIntent
+import android.app.ActivityOptions
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
@@ -13,8 +20,16 @@ internal object Y115FolderLink {
     suspend fun open(context: Context, hash: String, diagnostics: CatalogDiagnostics?) {
         val key = Btih.normalize(hash) ?: return
         try {
+            diagnostics?.event("folder_link_click")
+            val resumed = CompletableDeferred<Boolean>()
+            val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    if (resultCode == 1) resumed.complete(true)
+                }
+            }
+            val request = Bundle().apply { putParcelable("receipt", receiver) }
             val result = withContext(Dispatchers.IO) {
-                context.contentResolver.call(Y115Mirror.URI,"locate_magnet_folder_v1",key,null)
+                context.contentResolver.call(Y115Mirror.URI,"locate_magnet_folder_v1",key,request)
             } ?: error("Locator unavailable")
             val status = result.getString("status")
             if (status != "ready") {
@@ -31,8 +46,25 @@ internal object Y115FolderLink {
                 result.getParcelable("launch",PendingIntent::class.java)
             else result.getParcelable<PendingIntent>("launch")
             check(pending != null && pending.creatorPackage == Y115Mirror.PACKAGE)
-            pending.send()
-            diagnostics?.event("folder_link_open")
+            val protocol = result.getInt("protocol",1)
+            diagnostics?.event("folder_link_capability_ready", "protocol" to protocol)
+            // Explicitly delegate this foreground user click's activity-launch privilege.
+            // SDK 35 uses the API 34 sender flag, also accepted on newer Android.
+            val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic().apply {
+                setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+            }.toBundle() else null
+            pending.send(context,0,null,null,null,null,options)
+            diagnostics?.event("folder_link_launch_sent")
+            if (protocol >= 2) {
+                if (withTimeoutOrNull(5000L) { resumed.await() } == true) {
+                    diagnostics?.event("folder_link_locator_resumed")
+                } else {
+                    diagnostics?.event("folder_link_resume_timeout")
+                    Toast.makeText(context,"Y115未确认打开，请检查系统的跨应用启动权限或重试",Toast.LENGTH_LONG).show()
+                }
+            } else {
+                diagnostics?.event("folder_link_unconfirmed_legacy")
+            }
         } catch(e: CancellationException) { throw e }
         catch(e: Exception) {
             diagnostics?.event("folder_link_failed")
