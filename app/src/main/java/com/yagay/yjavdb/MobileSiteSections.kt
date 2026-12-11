@@ -81,7 +81,7 @@ internal fun MobilePortal(
     currentUrl: String, navigation: SiteNavigation?, filters: SiteFilters?, rankingMode: Boolean,
     expansion: SectionExpansion, onOpen: (String) -> Unit, onFilters: () -> Unit,
     onPrimary: (String) -> Unit = onOpen, state: LazyListState, loading: Boolean,
-    resultsReady: Boolean, onResults: () -> Unit
+    resultsReady: Boolean, onResults: () -> Unit, inlineControls: Boolean = false
 ) {
     val url = currentUrl.substringBefore('?').trimEnd('/')
     val isTagsPage = SitePolicy.path(currentUrl) == "/tags"
@@ -107,7 +107,7 @@ internal fun MobilePortal(
                     NavigationCategoryRow(row, roots, expansion, scope, onPrimary, currentUrl)
                 }
             }
-            item(key = "portal-heading") {
+            if (!inlineControls) item(key = "portal-heading") {
                 Text("标签筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
@@ -123,7 +123,7 @@ internal fun MobilePortal(
         } else item(key = "portal-heading") {
             Text("排行榜", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(14.dp))
         }
-        item(key = "portal-controls") {
+        if (!inlineControls) item(key = "portal-controls") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = onFilters) { Icon(Icons.Default.Tune, null); Spacer(Modifier.width(5.dp)); Text("筛选与排序") }
@@ -131,7 +131,7 @@ internal fun MobilePortal(
                 if (!isTagsPage && !rankingMode) TextButton(onClick = { onOpen(SITE + "tags") }) { Text("全部标签") }
             }
         }
-        categoryFilterItems(groups, onOpen, enabled = !loading, horizontalPadding = 14)
+        if (!inlineControls) categoryFilterItems(groups, onOpen, enabled = !loading, horizontalPadding = 14)
         if (extraLinks.isNotEmpty()) item(key = "portal-more") {
             Column(Modifier.padding(horizontal = 14.dp)) {
                 Text("更多网页栏目", style = MaterialTheme.typography.titleSmall)

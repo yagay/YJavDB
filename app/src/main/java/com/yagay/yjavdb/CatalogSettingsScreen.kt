@@ -42,6 +42,7 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
     swipeDetails:Boolean,crossPageDetails:Boolean,onSwipeDetails:(Boolean)->Unit,onCrossPageDetails:(Boolean)->Unit,historyAnchor:String?,
     visitedStyle: Boolean, visitedOpacity: Int, onVisitedStyle: (Boolean) -> Unit, onVisitedOpacity: (Int) -> Unit,
     defaultFilter: DefaultFilter?, resumeBrowsing: Boolean, onResumeBrowsing: (Boolean) -> Unit,
+    autoSkipEnabled: Boolean, autoSkipLimit: Int, onAutoSkipEnabled: (Boolean) -> Unit, onAutoSkipLimit: (Int) -> Unit,
     onClearBrowseResume: () -> Unit, onClearDefaultFilter: () -> Unit, onOpenDefaultFilter: (DefaultFilter) -> Unit,
     onClearWeb: () -> Unit, onClearCategories: () -> Unit, onDiagnostics: () -> Unit, diagnostics: CatalogDiagnostics, onOpenMovie: (MovieCard) -> Unit,
     onOpenCategory: (String) -> Unit, onCopy: (Magnet) -> Unit, onOpenHistory: () -> Unit) {
@@ -99,6 +100,14 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
         }
         item {
             SettingsSection("高级设置", openSection == "advanced", { openSection = if (openSection == "advanced") "" else "advanced" }) {
+                ListItem(headlineContent = { Text("自动跳过空白页") },
+                    supportingContent = { Text("按本地筛选条件查找下一页") },
+                    trailingContent = { Switch(autoSkipEnabled,onAutoSkipEnabled) })
+                if (autoSkipEnabled) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text("单次自动翻页上限：$autoSkipLimit 页",style = MaterialTheme.typography.bodySmall)
+                    Slider(value = autoSkipLimit.toFloat(), onValueChange = { onAutoSkipLimit(it.toInt()) },
+                        valueRange = 1f..20f, steps = 18)
+                }
                 WebModeSetting(mobilePage, onMobilePage, loading)
                 ListItem(headlineContent = { Text("清除网页缓存") }, modifier = Modifier.clickable(onClick = onClearWeb))
                 ListItem(headlineContent = { Text("清除分类缓存") }, modifier = Modifier.clickable(onClick = onClearCategories))

@@ -17,6 +17,7 @@ internal class CatalogUiState(initialTab: PageTab = PageTab.HOME, initialDirecto
     val webAddress = mutableStateOf("")
     val showSiteMenu = mutableStateOf(false)
     val showFilters = mutableStateOf(false)
+    val filterHost = mutableStateOf<PageTab?>(null)
     val showMagnets = mutableStateOf(false)
     private var route: String? = null
 
@@ -25,7 +26,8 @@ internal class CatalogUiState(initialTab: PageTab = PageTab.HOME, initialDirecto
         tab.value = decision.tab
         showDirectory.value = decision.showDirectory
     }
-    fun enterNative() {
+    fun enterNative(keepFilterHost: Boolean = false) {
+        if (!keepFilterHost) filterHost.value = null
         webMode.value = false
         webDetail.value = false
         showFilters.value = false
@@ -33,6 +35,7 @@ internal class CatalogUiState(initialTab: PageTab = PageTab.HOME, initialDirecto
         showMagnets.value = false
     }
     fun enterWebsite(url: String) {
+        filterHost.value = null
         webMode.value = true
         webAddress.value = url
         showFilters.value = false
@@ -44,10 +47,10 @@ internal class CatalogUiState(initialTab: PageTab = PageTab.HOME, initialDirecto
         selected.value = null
         tab.value = value
     }
-    fun onRouteChanged(url: String) {
+    fun onRouteChanged(url: String, keepFilters: Boolean = false) {
         if (route != url) {
             showMagnets.value = false
-            if (route != null && SitePolicy.path(route.orEmpty()) != SitePolicy.path(url)) showFilters.value = false
+            if (!keepFilters && route != null && SitePolicy.path(route.orEmpty()) != SitePolicy.path(url)) showFilters.value = false
             route = url
         }
         webAddress.value = url

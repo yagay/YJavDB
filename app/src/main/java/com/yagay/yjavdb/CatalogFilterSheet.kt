@@ -1,75 +1,96 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.yagay.yjavdb
 
-import android.net.Uri
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
+/** One in-place panel, no modal window, category accordion, or navigation stack. */
 @Composable
-internal fun CatalogFilterSheet(page: CatalogPageState, columns: Int, expansion: SectionExpansion,
-    scroll: LazyListState, hideVisited: Boolean, onHideVisited: (Boolean) -> Unit,
-    autoSkipEnabled: Boolean, autoSkipLimit: Int, onAutoSkipEnabled: (Boolean) -> Unit, onAutoSkipLimit: (Int) -> Unit,
-    onColumns: (Int) -> Unit, onFilter: (String) -> Unit,
-    onWebsite: () -> Unit, defaultFilter: DefaultFilter?, onSaveDefault: (DefaultFilter?) -> Unit,
-    onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        val groups = remember(page.snapshot) { CategoryRepository.groups(page.snapshot) }
-        val presentation = rememberFilterPresentation(groups, page.url.substringBefore('?').trimEnd('/'), expansion)
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
-            Text("分类与筛选", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
-            if (page.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { DefaultFilterPanel(defaultFilter, DefaultFilter.fromPage(page), onSaveDefault) }
-                item { ListDisplayOptions(columns, onColumns) }
-                item {
-                    ListItem(headlineContent = { Text("隐藏已浏览") },
-                        supportingContent = { Text("隐藏永久记录中已成功打开过详情的影片，关闭后重新显示。") },
-                        trailingContent = { Switch(hideVisited,onHideVisited) })
-                    ListItem(headlineContent = { Text("自动跳过空白页") },
-                        supportingContent = { Text("隐藏已浏览或115已有后，自动查找下一页符合条件的影片。") },
-                        trailingContent = { Switch(autoSkipEnabled,onAutoSkipEnabled) })
-                    if (autoSkipEnabled) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Text("单次自动翻页上限：$autoSkipLimit 页",style=MaterialTheme.typography.bodySmall)
-                        Slider(value=autoSkipLimit.toFloat(),onValueChange={onAutoSkipLimit(it.toInt())},valueRange=1f..20f,steps=18)
-                    }
-                }
-                categoryFilterItems(presentation, onFilter, enabled = !page.loading)
-            }
-            TextButton(onClick = onWebsite, modifier = Modifier.fillMaxWidth()) { Text("在网页查看全部选项") }
+internal fun InlineCatalogFilters(
+    page: CatalogPageState, ltx: HistoryPresence, owned: HistoryPresence, visited: HistoryPresence,
+    linkEnabled: Boolean, onLtx: (HistoryPresence) -> Unit, onOwned: (HistoryPresence) -> Unit,
+    onVisited: (HistoryPresence) -> Unit, onFilter: (String) -> Unit, onReset: () -> Unit,
+    defaultFilter: DefaultFilter?, onSaveDefault: (DefaultFilter?) -> Unit, onDismiss: () -> Unit
+) {
+    val snapshot = page.snapshot?.takeIf { it.url == page.url && !it.blocked }
+    val freshGroups = remember(snapshot) { CategoryRepository.groups(snapshot).filter { it.role == GroupRole.FILTER } }
+    // Retain old controls during navigation, but never execute their stale URLs.
+    var previousGroups by remember { mutableStateOf(emptyList<FilterGroup>()) }
+    var previousTabs by remember { mutableStateOf(emptyList<HomeOption>()) }
+    val freshTabs = snapshot?.home?.tabs.orEmpty()
+    LaunchedEffect(snapshot) {
+        if (snapshot != null) {
+            previousGroups = freshGroups
+            previousTabs = freshTabs
         }
     }
+    val groups = if (snapshot != null) freshGroups else previousGroups
+    val tabs = if (snapshot != null) freshTabs else previousTabs
+    val enabled = snapshot != null && !page.loading && !page.stale
+    val tabUrls = tabs.map { it.url }.toSet()
+    val flatGroups = groups.map { it.copy(links = it.links.filterNot { link -> link.url in tabUrls }) }
+        .filter { it.links.isNotEmpty() }
+    val current = DefaultFilter.fromPage(page)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)) {
+                if (tabs.isNotEmpty()) item(key = "home-tabs") {
+                    Text("分类", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        tabs.forEach { option ->
+                            FilterChip(selected = option.selected, enabled = enabled && !option.disabled,
+                                onClick = { onFilter(option.url) }, label = { Text(homeOptionLabel(option.title)) })
+                        }
+                    }
+                }
+                item(key = "local") {
+                    PresenceRow("LTX", ltx, "仅LTX", "隐藏LTX", true, onLtx)
+                    PresenceRow("115", owned, "仅已有", "隐藏已有", linkEnabled, onOwned)
+                    PresenceRow("浏览", visited, "已浏览", "未浏览", true, onVisited)
+                    HorizontalDivider()
+                }
+                items(flatGroups, key = { group -> group.id + "|" + group.categoryPath().joinToString("/") + "|" + group.links.first().url }) { group ->
+                    Text(group.categoryPath().joinToString(" / "), style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        group.links.forEach { option ->
+                            FilterChip(selected = option.selected, enabled = enabled && !option.disabled,
+                                onClick = { onFilter(option.url) }, label = { Text(homeOptionLabel(option.title)) })
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onReset, enabled = !page.loading) { Text("重置") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { current?.let(onSaveDefault) },
+                    enabled = current != null && (defaultFilter == null || !DefaultFilter.sameDestination(current.url, defaultFilter.url))) {
+                    Text(if (current != null && defaultFilter != null && DefaultFilter.sameDestination(current.url, defaultFilter.url)) "已设为默认" else "保存为默认")
+                }
+                TextButton(onClick = onDismiss) { Text("收起") }
+            }
+        }
+    }
+    HorizontalDivider()
 }
 
 @Composable
-private fun DefaultFilterPanel(saved: DefaultFilter?, current: DefaultFilter?, onSave: (DefaultFilter?) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("启动默认筛选", style = MaterialTheme.typography.titleSmall)
-        Text(saved?.let { "已保存：${it.label}" } ?: "未设置，下次启动进入首页",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (current != null && saved != null && DefaultFilter.sameDestination(current.url,saved.url))
-            Text("当前筛选已设为默认", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { current?.let { onSave(it) } },
-                enabled = current != null && (saved == null || !DefaultFilter.sameDestination(current.url,saved.url)), modifier = Modifier.weight(1f)) {
-                Text("将当前筛选设为默认")
-            }
-            if (saved != null) TextButton(onClick = { onSave(null) }) { Text("取消默认") }
+private fun PresenceRow(title: String, selected: HistoryPresence, yes: String, no: String,
+    enabled: Boolean, onChange: (HistoryPresence) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, modifier = Modifier.width(36.dp), style = MaterialTheme.typography.labelMedium)
+        HistoryPresence.entries.forEach { mode ->
+            FilterChip(selected = selected == mode, enabled = enabled, onClick = { onChange(mode) },
+                label = { Text(when (mode) { HistoryPresence.ANY -> "全部"; HistoryPresence.YES -> yes; HistoryPresence.NO -> no },
+                    style = MaterialTheme.typography.labelMedium) })
         }
-        if (current == null) Text("请先选择筛选条件并等待结果加载完成。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalDivider()
     }
 }

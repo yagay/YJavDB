@@ -6,46 +6,76 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** Keep only navigation and a short status row above the grid. Detailed controls live in the sheet. */
+/** Compact shared toolbar. Sorting and column menus are anchored to their own buttons. */
 @Composable
 internal fun HomeListControls(
-    options: HomeOptions?, fallback: SiteFilters?, loading: Boolean,
-    columns: Int, onOpen: (String) -> Unit, onAllOptions: () -> Unit
+    groups: List<FilterGroup>, loading: Boolean, columns: Int, expanded: Boolean,
+    visibility: CatalogVisibility, onOpen: (String) -> Unit, onAllOptions: () -> Unit, onColumns: (Int) -> Unit
 ) {
-    val tabs = options?.tabs.orEmpty()
-    val groups = homeFilterGroups(options, fallback)
-    val sort = groups.filter { it.role == GroupRole.SORT }.flatMap { it.links }.firstOrNull { it.selected }
+    var sortOpen by remember { mutableStateOf(false) }
+    var columnsOpen by remember { mutableStateOf(false) }
+    val sorting = groups.filter { it.role == GroupRole.SORT }
+        .flatMap { it.links }.distinctBy { it.title to it.url }
+    val selectedSort = sorting.firstOrNull { it.selected }
     val selected = groups.filter { it.role == GroupRole.FILTER }.flatMap { it.links }
-        .filter { it.selected }.distinctBy { it.url }.size
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-        if (tabs.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                tabs.forEach { option ->
-                    FilterChip(selected = option.selected, enabled = !loading && !option.disabled,
-                        onClick = { onOpen(option.url) },
-                        label = { Text(homeOptionLabel(option.title), maxLines = 1) })
+        .filter { it.selected }.distinctBy { it.url }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onAllOptions, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Icon(Icons.Default.Tune, null, Modifier.size(17.dp))
+                Text("筛选")
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(18.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                TextButton(onClick = { sortOpen = true }, enabled = sorting.isNotEmpty() && !loading,
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(selectedSort?.title ?: "排序", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 124.dp))
+                    Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp))
+                }
+                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                    sorting.forEach { option ->
+                        DropdownMenuItem(text = { Text(homeOptionLabel(option.title)) },
+                            enabled = !loading && !option.disabled,
+                            onClick = { sortOpen = false; onOpen(option.url) },
+                            leadingIcon = { if (option.selected) Icon(Icons.Default.Check, null) })
+                    }
+                }
+            }
+            Box {
+                TextButton(onClick = { columnsOpen = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Icon(Icons.Default.GridView, null, Modifier.size(17.dp))
+                    Text("$columns 列")
+                }
+                DropdownMenu(expanded = columnsOpen, onDismissRequest = { columnsOpen = false }) {
+                    (1..3).forEach { count ->
+                        DropdownMenuItem(text = { Text("$count 列") },
+                            onClick = { columnsOpen = false; onColumns(count) },
+                            leadingIcon = { if (columns == count) Icon(Icons.Default.Check, null) })
+                    }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(sort?.title ?: "默认排序", modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onAllOptions, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Icon(Icons.Default.Tune, null, Modifier.size(17.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (selected > 0) "筛选 ($selected)" else "筛选")
-            }
-            TextButton(onClick = onAllOptions, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("$columns 列")
+        val labels = buildList {
+            addAll(selected.map { homeOptionLabel(it.title) })
+            if (visibility.ltxMode == HistoryPresence.YES) add("仅LTX")
+            if (visibility.ltxMode == HistoryPresence.NO) add("隐藏LTX")
+            if (visibility.hideOwned) add("隐藏115已有")
+            if (visibility.onlyOwned) add("仅115已有")
+            if (visibility.hideVisited) add("未浏览")
+            if (visibility.onlyVisited) add("已浏览")
+        }.distinct()
+        if (!expanded && labels.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                labels.forEach { label -> AssistChip(onClick = onAllOptions, label = { Text(label) }) }
             }
         }
     }

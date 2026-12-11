@@ -194,10 +194,31 @@ class CatalogActivity : ComponentActivity() {
                 }
                 LaunchedEffect(page.url) { if (SitePolicy.kind(page.url) != PageKind.DETAIL) link.leaveDetail() }
                 var hideVisited by remember { mutableStateOf(listPrefs.getBoolean("hide_visited",false)) }
+                var ltxMode by remember { mutableStateOf(runCatching { HistoryPresence.valueOf(listPrefs.getString("filter_ltx","ANY") ?: "ANY") }.getOrDefault(HistoryPresence.ANY)) }
+                var onlyOwned by remember { mutableStateOf(listPrefs.getBoolean("filter_only_owned",false)) }
+                var onlyVisited by remember { mutableStateOf(listPrefs.getBoolean("filter_only_visited",false)) }
+                val ownedMode = if (!link115) HistoryPresence.ANY else if (hideOwned) HistoryPresence.NO else if (onlyOwned) HistoryPresence.YES else HistoryPresence.ANY
+                val visitedMode = if (hideVisited) HistoryPresence.NO else if (onlyVisited) HistoryPresence.YES else HistoryPresence.ANY
+                fun setLtxMode(value: HistoryPresence) {
+                    ltxMode = value
+                    listPrefs.edit().putString("filter_ltx",value.name).apply()
+                }
+                fun setOwnedMode(value: HistoryPresence) {
+                    onlyOwned = value == HistoryPresence.YES
+                    listPrefs.edit().putBoolean("filter_only_owned",onlyOwned).apply()
+                    if (linked.settings.hideOwned != (value == HistoryPresence.NO))
+                        link.update(linked.settings.copy(hideOwned = value == HistoryPresence.NO))
+                }
+                fun setVisitedMode(value: HistoryPresence) {
+                    hideVisited = value == HistoryPresence.NO
+                    onlyVisited = value == HistoryPresence.YES
+                    listPrefs.edit().putBoolean("hide_visited",hideVisited).putBoolean("filter_only_visited",onlyVisited).apply()
+                }
                 var autoSkipEnabled by remember { mutableStateOf(listPrefs.getBoolean("auto_skip_hidden",true)) }
                 var autoSkipLimit by remember { mutableIntStateOf(listPrefs.getInt("auto_skip_limit",10).coerceIn(1,20)) }
-                val visibility = remember(hideVisited,db.visitedWorks,hideOwned,resourceState) {
-                    CatalogVisibility(hideVisited,db.visitedWorks,hideOwned,resourceState)
+                val visibility = remember(visitedMode,db.visitedWorks,ownedMode,ltxMode,resourceState) {
+                    CatalogVisibility(visitedMode == HistoryPresence.NO,db.visitedWorks,ownedMode == HistoryPresence.NO,
+                        resourceState, ltxMode, ownedMode == HistoryPresence.YES, visitedMode == HistoryPresence.YES)
                 }
                 var visitedStyle by remember { mutableStateOf(listPrefs.getBoolean("visited_style",true)) }
                 var visitedOpacity by remember { mutableIntStateOf(listPrefs.getInt("visited_opacity",65).coerceIn(30,100)) }
@@ -214,7 +235,6 @@ class CatalogActivity : ComponentActivity() {
                 val siteExpansion = rememberSectionExpansion()
                 val filterExpansion = rememberSectionExpansion()
                 val tagPageScroll = rememberLazyListState()
-                val filterSheetScroll = rememberLazyListState()
                 var showDirectory by ui.showDirectory
                 var search by ui.search
                 var selected by ui.selected
@@ -286,8 +306,8 @@ class CatalogActivity : ComponentActivity() {
                 fun stopSkip(){skip=skip.stop("已手动停止自动翻页")}
                 fun manualListOpen(url:String){resetSkip();openSite(url)}
                 fun manualRefresh(){resetSkip();web.reload()}
-                LaunchedEffect(hideVisited,hideOwned,autoSkipEnabled,autoSkipLimit){resetSkip()}
-                val skipAllowed=autoSkipEnabled&&(hideVisited||hideOwned)&&selected==null&&!webMode&&!webDetail&&
+                LaunchedEffect(ltxMode,ownedMode,visitedMode,autoSkipEnabled,autoSkipLimit){resetSkip()}
+                val skipAllowed=autoSkipEnabled&&visibility.hasFilters&&selected==null&&!webMode&&!webDetail&&
                     !loginMode.value&&!showFilters&&!showSiteMenu&&!showMagnets&&foreground&&
                     tab in setOf(PageTab.HOME,PageTab.LIST,PageTab.RANK)&&!(tab==PageTab.LIST&&showDirectory)
                 LaunchedEffect(skipAllowed,page,visibility,skip,autoSkipLimit) {
@@ -327,7 +347,14 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun showNativeRoute(url: String, resetDirectory: Boolean = false, defaultResults: Boolean = false) {
                     val decision = resolveNativeRoute(url, tab, showDirectory, selected, page.snapshot?.details, resetDirectory)
-                    ui.applyRoute(if (defaultResults) decision.copy(showDirectory = false) else decision)
+                    val host = ui.filterHost.value
+                    val inlineResult = host != null && decision.selected == null &&
+                        SitePolicy.kind(url) in setOf(PageKind.HOME, PageKind.LIST)
+                    ui.applyRoute(when {
+                        inlineResult -> decision.copy(tab = host!!, showDirectory = false)
+                        defaultResults -> decision.copy(showDirectory = false)
+                        else -> decision
+                    })
                 }
                 fun openDefaultHome() {
                     val target = DefaultFilter.homeRoute(savedFilter.value)
@@ -372,29 +399,44 @@ class CatalogActivity : ComponentActivity() {
                 }
                 fun openFilter(url: String) {
                     val current = model.state.value
-                    val snapshot = current.snapshot?.takeIf { it.url == current.url }
-                    if (current.loading || !CategoryRepository.canOpen(snapshot, current.url, url)) {
+                    val snapshot = current.snapshot?.takeIf { it.url == current.url && !it.blocked }
+                    val tabLink = snapshot?.home?.tabs.orEmpty().any { !it.disabled && it.url == url } &&
+                        valid(url) && isHomeList(url)
+                    if (current.loading || snapshot == null ||
+                        (!tabLink && !CategoryRepository.canOpen(snapshot, current.url, url))) {
                         diagnostics.event("filter_rejected", "loading" to current.loading.asLog())
                         return
                     }
-                    if (url == current.url) {
-                        diagnostics.event("filter_same_route")
-                        return
-                    }
+                    if (url == current.url) return
                     diagnostics.event("filter_apply")
+                    resetSkip()
                     positions.resetForFilter(url)
                     web.beginFilter(url, snapshot)
-                    val target = Uri.parse(url)
-                    val keepChooser = tab == PageTab.LIST && showDirectory &&
-                        target.path?.trimEnd('/') == "/tags"
-                    val keepSheet = showFilters
-                    openCategory(url)
-                    if (keepChooser) showDirectory = true
-                    if (keepSheet) showFilters = true
+                    ui.filterHost.value = tab
+                    showDirectory = false
+                    openSite(url)
+                }
+                fun resetInlineFilters() {
+                    setLtxMode(HistoryPresence.ANY)
+                    setOwnedMode(HistoryPresence.ANY)
+                    setVisitedMode(HistoryPresence.ANY)
+                    resetSkip()
+                    val target = when (tab) {
+                        PageTab.HOME -> SITE
+                        PageTab.RANK -> SITE + "rankings"
+                        else -> SITE + "tags"
+                    }
+                    val current = model.state.value
+                    if (current.url != target && !current.loading) {
+                        ui.filterHost.value = tab
+                        showDirectory = false
+                        positions.resetForFilter(target)
+                        openSite(target)
+                    }
                 }
                 fun loadDetail(card:MovieCard){
                     if(workKey(card.url)==null)return
-                    ui.enterNative()
+                    ui.enterNative(keepFilterHost = true)
                     selected=card
                     repository.remember(card)
                     openSite(card.url)
@@ -473,7 +515,7 @@ class CatalogActivity : ComponentActivity() {
                     val sequence=detailSequence?:return false
                     val movie=selected?:return false
                     val entry=sequence.entries.getOrNull(sequence.indexOf(movie.url))?:return false
-                    resetSkip();clearSequence();ui.enterNative();selected=null
+                    resetSkip();clearSequence();ui.enterNative(keepFilterHost = true);selected=null
                     tab=sequence.originTab;showDirectory=false
                     if(entry.route!=null){
                         // A just-visited movie can now be filtered out. Anchor to the nearest surviving card.
@@ -547,7 +589,7 @@ class CatalogActivity : ComponentActivity() {
                     diagnostics.event("overlay_state", "filters" to showFilters.asLog(), "menu" to showSiteMenu.asLog(), "resources" to showMagnets.asLog())
                 }
                 LaunchedEffect(page.url) {
-                    ui.onRouteChanged(page.url)
+                    ui.onRouteChanged(page.url, keepFilters = ui.filterHost.value != null && SitePolicy.kind(page.url) in setOf(PageKind.HOME, PageKind.LIST))
                 }
                 LaunchedEffect(page.url, page.loading, webMode, webDetail, loginMode.value) {
                     if (detailSequence!=null && selected!=null) return@LaunchedEffect
@@ -578,7 +620,7 @@ class CatalogActivity : ComponentActivity() {
                     DefaultFilter.sameDestination(page.url,it.url) && !showDirectory &&
                         tab == resolveNativeRoute(it.url,PageTab.HOME,false,null,null,true).tab
                 } == true
-                BackHandler(page.rendererGone || loginMode.value || webMode || webDetail || selected != null ||
+                BackHandler(showFilters || page.rendererGone || loginMode.value || webMode || webDetail || selected != null ||
                     (!defaultRoot && tab != PageTab.HOME) || page.canGoBack && page.url != SITE) {
                     when {
                         page.rendererGone -> web.reload()
@@ -588,6 +630,7 @@ class CatalogActivity : ComponentActivity() {
                             else nativePage(browser.url ?: page.url)
                         }
                         nativeDetail && showMagnets -> closeMagnets()
+                        showFilters -> { showFilters = false }
                         selected != null -> goBackInSite()
                         tab == PageTab.MINE && historyOpen -> { historyOpen = false; historyAnchor = null }
                         !defaultRoot && tab == PageTab.LIST && !showDirectory &&
@@ -607,7 +650,7 @@ class CatalogActivity : ComponentActivity() {
                             page.rendererGone, page.loading, onRestore = web::reload, onFinishLogin = ::finishLogin,
                             onNative = { nativePage(browser.url ?: page.url) }, onBack = ::goBackInSite,
                             onMenu = { showSiteMenu = true }, onToggleWebDetail = { closeMagnets(); webDetail = true },
-                            onFilter = { showFilters = true }, onSearch = { ui.selectTab(PageTab.SEARCH) },
+                            onFilter = { showFilters = !showFilters }, onSearch = { ui.selectTab(PageTab.SEARCH) },
                             onLogin = ::openLogin, onWeb = { openWeb(page.url) }, onDiagnostics = ::exportStructureReport,
                             onRefresh = ::manualRefresh, onMagnets = ::showAllMagnets)
                     },
@@ -725,10 +768,18 @@ class CatalogActivity : ComponentActivity() {
                             PageTab.HOME, PageTab.LIST, PageTab.RANK -> CatalogBrowseScreen(
                                 page, tab, showDirectory, coverColumns, browser.settings.userAgentString,
                                 visibility, positions, tagPageScroll, filterExpansion,
-                                autoSkip = skip.takeIf { autoSkipEnabled && (hideVisited||hideOwned) },
+                                autoSkip = skip.takeIf { autoSkipEnabled && visibility.hasFilters },
                                 onStopSkip = ::stopSkip, onContinueSkip = ::resetSkip,
                                 onOpen = ::manualListOpen, onCategory = ::openCategory, onFilter = ::openFilter,
-                                onMovie = ::openListMovie, onShowFilters = { showFilters = true },
+                                onMovie = ::openListMovie, onShowFilters = { showFilters = !showFilters },
+                                filtersExpanded = showFilters,
+                                onColumns = { value -> coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
+                                inlineFilters = {
+                                    InlineCatalogFilters(page, ltxMode, ownedMode, visitedMode, link115,
+                                        ::setLtxMode, ::setOwnedMode, ::setVisitedMode, ::openFilter,
+                                        ::resetInlineFilters, savedFilter.value, ::saveDefaultFilter,
+                                        onDismiss = { showFilters = false })
+                                },
                                 onDirectory = { showDirectory = it;resetSkip() }, onRetry = ::manualRefresh,
                                 onImageFailure = {}, onBrowseReady = { url -> browseResume.rememberRoute(url) })
                             PageTab.SEARCH -> CatalogSearchScreen(search, { search = it }) { value ->
@@ -759,6 +810,9 @@ class CatalogActivity : ComponentActivity() {
                                     onSwipeDetails = { value -> swipeDetails=value;listPrefs.edit().putBoolean("detail_swipe",value).apply() },
                                     onCrossPageDetails = { value -> crossPageDetails=value;listPrefs.edit().putBoolean("detail_cross_page",value).apply() },
                                     historyAnchor = historyAnchor,
+                                    autoSkipEnabled = autoSkipEnabled, autoSkipLimit = autoSkipLimit,
+                                    onAutoSkipEnabled = { value -> autoSkipEnabled=value;listPrefs.edit().putBoolean("auto_skip_hidden",value).apply() },
+                                    onAutoSkipLimit = { value -> autoSkipLimit=value;listPrefs.edit().putInt("auto_skip_limit",value).apply() },
                                     visitedStyle = visitedStyle, visitedOpacity = visitedOpacity,
                                     onVisitedStyle = { value -> visitedStyle = value; listPrefs.edit().putBoolean("visited_style",value).apply() },
                                     onVisitedOpacity = { value -> visitedOpacity = value; listPrefs.edit().putInt("visited_opacity",value).apply() },
@@ -801,19 +855,6 @@ class CatalogActivity : ComponentActivity() {
                         },
                         onDismiss = { showSiteMenu = false })
                 }
-                if (showFilters) CatalogFilterSheet(page, coverColumns, filterExpansion, filterSheetScroll,
-                    hideVisited = hideVisited, onHideVisited = { value ->
-                        hideVisited=value;listPrefs.edit().putBoolean("hide_visited",value).apply()
-                        diagnostics.event("hide_visited_changed","enabled" to value.asLog())
-                    },
-                    autoSkipEnabled = autoSkipEnabled, autoSkipLimit = autoSkipLimit,
-                    onAutoSkipEnabled = { value -> autoSkipEnabled=value;listPrefs.edit().putBoolean("auto_skip_hidden",value).apply() },
-                    onAutoSkipLimit = { value -> autoSkipLimit=value;listPrefs.edit().putInt("auto_skip_limit",value).apply() },
-                    onColumns = { value -> diagnostics.event("layout_columns", "columns" to value); coverColumns = value; listPrefs.edit().putInt("cover_columns", value).apply() },
-                    onFilter = ::openFilter, onWebsite = { showFilters = false; openWeb(page.url) },
-                    defaultFilter = savedFilter.value,
-                    onSaveDefault = { filter -> saveDefaultFilter(filter) },
-                    onDismiss = { showFilters = false })
                 // Keep the original manual resource sheet for website mode only.
                 if (showMagnets && !nativeDetail && !loginMode.value && !page.rendererGone) {
                     val origin = page.url.takeIf { valid(it) }

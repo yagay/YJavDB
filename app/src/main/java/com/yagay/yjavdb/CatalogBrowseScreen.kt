@@ -2,6 +2,7 @@
 package com.yagay.yjavdb
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -26,9 +27,21 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
     onOpen: (String) -> Unit, onCategory: (String) -> Unit,
     onFilter: (String) -> Unit, onMovie: (MovieCard) -> Unit, onShowFilters: () -> Unit,
     onDirectory: (Boolean) -> Unit, onRetry: () -> Unit, onImageFailure: () -> Unit,
-    onBrowseReady: (String) -> Unit) {
+    onBrowseReady: (String) -> Unit, filtersExpanded: Boolean,
+    onColumns: (Int) -> Unit, inlineFilters: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val filterMaxHeight = maxHeight * 0.60f
     Column(Modifier.fillMaxSize()) {
+        HomeListControls(
+            groups = CategoryRepository.groups(page.snapshot?.takeIf { it.url == page.url && !it.blocked }),
+            loading = page.loading, columns = coverColumns, expanded = filtersExpanded,
+            visibility = visibility, onOpen = onFilter, onAllOptions = onShowFilters, onColumns = onColumns
+        )
+        AnimatedVisibility(visible = filtersExpanded) {
+            Box(Modifier.fillMaxWidth().heightIn(max = filterMaxHeight)) { inlineFilters() }
+        }
         if (tab == PageTab.LIST && showDirectory) {
+            Box(Modifier.weight(1f)) {
             MobilePortal(page.url, page.navigation, page.snapshot?.filters,
                 rankingMode = false, expansion = filterExpansion, onOpen = { link ->
                     val isTags = SitePolicy.path(page.url) == "/tags"
@@ -39,44 +52,9 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
                         onCategory(link)
                         if (SitePolicy.path(link) == "/tags") onDirectory(true)
                     }
-                }, state = tagPageScroll, loading = page.loading, resultsReady = page.snapshot?.url == page.url, onResults = { onDirectory(false) })
-        } else {
-        if (tab == PageTab.HOME) {
-            val options = page.snapshot?.home?.takeIf { it.url == page.url }
-            HomeListControls(
-                options = options,
-                fallback = page.snapshot?.filters?.takeIf { it.url == page.url },
-                loading = page.loading,
-                columns = coverColumns,
-                onOpen = { url -> if (!page.loading && valid(url)) onOpen(url) },
-                onAllOptions = { onShowFilters() }
-            )
-        }
-        if (tab == PageTab.LIST || tab == PageTab.RANK) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                AssistChip(onClick = { onShowFilters() },
-                    label = { Text("筛选 / 排序") },
-                    leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(16.dp)) })
-                // Show only active criteria here. Showing the first
-                // ten arbitrary tags confuses categories with filters.
-                page.snapshot?.filters?.groups.orEmpty()
-                    .flatMap { it.links }
-                    .filter { it.selected }
-                    .distinctBy { it.url }
-                    .forEach { item ->
-                        FilterChip(selected = true,
-                            onClick = { onFilter(item.url) },
-                            label = { Text(item.title, maxLines = 1) })
-                    }
-                if (Uri.parse(page.url).path == "/tags" &&
-                    !Uri.parse(page.url).query.isNullOrEmpty()) {
-                    AssistChip(onClick = { onCategory(SITE + "tags") },
-                        label = { Text("清除条件") })
-                }
+                }, state = tagPageScroll, loading = page.loading, resultsReady = page.snapshot?.url == page.url, onResults = { onDirectory(false) }, inlineControls = true)
             }
-        }
+        } else {
         val verifiedList = !page.loading && !page.stale && page.error == null &&
             page.snapshot?.let { it.url == page.url && !it.blocked && it.listing != null } == true
         LaunchedEffect(page.url,verifiedList) {
@@ -98,10 +76,6 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
                     "hidden" to (allCards.size - cards.size), "hideEnabled" to visibility.hideOwned.asLog(),
                     "hideVisited" to visibility.hideVisited.asLog())
             }
-        }
-        if (visibility.hideVisited) {
-            Text("隐藏已浏览已开启", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         }
         if (allCards.size > cards.size) {
             Text("网页 ${allCards.size} 项 · 本地隐藏 ${allCards.size - cards.size} 项",
@@ -167,4 +141,5 @@ internal fun CatalogBrowseScreen(page: CatalogPageState, tab: PageTab, showDirec
         }
         }
     }
+}
 }
