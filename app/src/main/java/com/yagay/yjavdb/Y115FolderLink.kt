@@ -1,74 +1,88 @@
 package com.yagay.yjavdb
 
-import android.app.PendingIntent
-import android.app.ActivityOptions
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.ResultReceiver
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
+import android.app.Activity
 import android.content.Context
-import android.os.Build
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.os.BadParcelableException
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Requests only a read-only locator capability. Never sends a magnet download intent. */
+/** Primitive-only authenticated launch protocol; never sends a magnet download intent. */
 internal object Y115FolderLink {
     suspend fun open(context: Context, hash: String, diagnostics: CatalogDiagnostics?) {
         val key = Btih.normalize(hash) ?: return
+        var stage = 1
         try {
             diagnostics?.event("folder_link_click")
-            val resumed = CompletableDeferred<Boolean>()
-            val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    if (resultCode == 1) resumed.complete(true)
-                }
-            }
-            val request = Bundle().apply { putParcelable("receipt", receiver) }
             val result = withContext(Dispatchers.IO) {
-                context.contentResolver.call(Y115Mirror.URI,"locate_magnet_folder_v1",key,request)
-            } ?: error("Locator unavailable")
+                context.contentResolver.call(Y115Mirror.URI,"locate_magnet_folder_v3",key,null)
+            }
+            if (result == null || result.getInt("protocol",0) != 3 && result.getString("status") == "ready") {
+                diagnostics?.event("folder_link_protocol_missing")
+                Toast.makeText(context,"请同时更新Y115至支持目录定位V3的版本",Toast.LENGTH_LONG).show()
+                return
+            }
             val status = result.getString("status")
             if (status != "ready") {
-                Toast.makeText(context, when(status) {
+                Toast.makeText(context,when(status) {
                     "disabled" -> "请先在Y115启用磁力索引联动"
                     "invalid" -> "磁力标识无效"
-                    else -> "请将Y115更新到支持目录定位的版本"
-                },Toast.LENGTH_SHORT).show()
+                    else -> "请更新Y115至支持目录定位V3的版本"
+                },Toast.LENGTH_LONG).show()
                 diagnostics?.event("folder_link_unavailable")
                 return
             }
-            @Suppress("DEPRECATION")
-            val pending = if (Build.VERSION.SDK_INT >= 33)
-                result.getParcelable("launch",PendingIntent::class.java)
-            else result.getParcelable<PendingIntent>("launch")
-            check(pending != null && pending.creatorPackage == Y115Mirror.PACKAGE)
-            val protocol = result.getInt("protocol",1)
-            diagnostics?.event("folder_link_capability_ready", "protocol" to protocol)
-            // Explicitly delegate this foreground user click's activity-launch privilege.
-            // SDK 35 uses the API 34 sender flag, also accepted on newer Android.
-            val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic().apply {
-                setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-            }.toBundle() else null
-            pending.send(context,0,null,null,null,null,options)
+            stage = 2
+            val ticket = result.getString("ticket")?.takeIf { it.matches(Regex("[0-9a-f-]{73}")) }
+                ?: error("Invalid ticket")
+            diagnostics?.event("folder_link_capability_ready","protocol" to 3)
+            stage = 3
+            val intent = Intent("com.yagay.y115.action.LOCATE_MAGNET_FOLDER")
+                .setClassName(Y115Mirror.PACKAGE,"github.zerorooot.nap511.y115.MagnetFolderLocatorActivity")
+                .putExtra("locator_ticket",ticket)
+            if(context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
             diagnostics?.event("folder_link_launch_sent")
-            if (protocol >= 2) {
-                if (withTimeoutOrNull(5000L) { resumed.await() } == true) {
-                    diagnostics?.event("folder_link_locator_resumed")
-                } else {
-                    diagnostics?.event("folder_link_resume_timeout")
-                    Toast.makeText(context,"Y115未确认打开，请检查系统的跨应用启动权限或重试",Toast.LENGTH_LONG).show()
+            stage = 4
+            val received = withTimeoutOrNull(5000L) {
+                var confirmed = false
+                while (!confirmed) {
+                    delay(250)
+                    val state = withContext(Dispatchers.IO) {
+                        context.contentResolver.call(Y115Mirror.URI,"locate_magnet_folder_status_v3",ticket,null)
+                            ?.getString("status")
+                    }
+                    when(state) {
+                        "created","resumed","located","not_found","lookup_failed","directory_requested" -> confirmed = true
+                        "expired" -> return@withTimeoutOrNull false
+                    }
                 }
-            } else {
-                diagnostics?.event("folder_link_unconfirmed_legacy")
+                true
+            } == true
+            if(received) diagnostics?.event("folder_link_locator_received")
+            else {
+                diagnostics?.event("folder_link_resume_timeout")
+                Toast.makeText(context,"Y115未确认接收定位请求，请重试",Toast.LENGTH_LONG).show()
             }
-        } catch(e: CancellationException) { throw e }
-        catch(e: Exception) {
-            diagnostics?.event("folder_link_failed")
-            Toast.makeText(context,"无法打开Y115文件夹，请检查安装版本及联动设置",Toast.LENGTH_LONG).show()
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) {
+            val code = when(e) {
+                is SecurityException -> 1
+                is ActivityNotFoundException -> 2
+                is BadParcelableException -> 3
+                is IllegalArgumentException -> 4
+                is IllegalStateException -> 5
+                else -> 6
+            }
+            diagnostics?.event("folder_link_failed","stage" to stage,"errorType" to code)
+            Toast.makeText(context,if(stage==1) "无法获取Y115定位凭证，请更新两个应用"
+                else if(stage==3) "无法启动Y115定位页面，请检查系统权限"
+                else "Y115目录定位请求失败，请查看诊断日志",Toast.LENGTH_LONG).show()
         }
     }
 }
