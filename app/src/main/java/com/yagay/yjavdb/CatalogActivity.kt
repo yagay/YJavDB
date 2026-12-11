@@ -246,6 +246,13 @@ class CatalogActivity : ComponentActivity() {
                 var historyAnchor by remember { mutableStateOf<String?>(null) }
                 var historyOwned by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
                 var historyLtx by rememberSaveable { mutableStateOf(HistoryPresence.ANY.name) }
+                var historySort by remember { mutableStateOf(HistorySort.restore(listPrefs.getString("history_sort",null))) }
+                var historyRandomSeed by remember {
+                    mutableLongStateOf(listPrefs.getLong("history_random_seed", kotlin.random.Random.nextLong()))
+                }
+                LaunchedEffect(historyRandomSeed) {
+                    listPrefs.edit().putLong("history_random_seed",historyRandomSeed).apply()
+                }
                 val historyGrid = rememberLazyGridState()
                 fun clearSequence(){detailSequence=null;pendingNextRoute=null;nextPageError=null}
                 var webDetail by ui.webDetail
@@ -794,6 +801,12 @@ class CatalogActivity : ComponentActivity() {
                                     userAgent = browser.settings.userAgentString, state = historyGrid,
                                     owned = HistoryPresence.valueOf(historyOwned), ltx = HistoryPresence.valueOf(historyLtx),
                                     onOwned = { historyOwned = it.name }, onLtx = { historyLtx = it.name },
+                                    sort = historySort, randomSeed = historyRandomSeed,
+                                    onSort = { value ->
+                                        historySort = value
+                                        listPrefs.edit().putString("history_sort",value.name).apply()
+                                    },
+                                    onShuffle = { historyRandomSeed = kotlin.random.Random.nextLong() },
                                     onMovie = { card, visible -> openSavedMovie(card,visible,PageTab.HISTORY) },
                                     onCategory = ::openCategory
                                 )
