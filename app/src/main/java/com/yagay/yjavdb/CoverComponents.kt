@@ -62,7 +62,8 @@ internal fun CoverImage(url: String, referrer: String, userAgent: String, title:
                 if (flags.ltx || flags.owned) diagnostics?.changed("cover_badge_visible", workUrl,
                     "ltx" to flags.ltx.asLog(), "owned" to flags.owned.asLog())
             }
-            ResourceBadges(flags, Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset))
+            ResourceBadges(flags, Modifier.align(Alignment.TopEnd).padding(CatalogStyle.badgeInset),
+                locationState = LocalResourceState.current.workLocationState(workUrl))
         }
     }
 }
