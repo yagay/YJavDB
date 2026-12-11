@@ -44,6 +44,7 @@ internal fun migrateWorkEvidence(context: Context, store: Store) {
     prefs.edit().putBoolean("sqlite_migrated_v2", true).commit()
 }
 internal data class ResourceFlags(val ltx: Boolean = false, val owned: Boolean = false)
+internal enum class OwnedLocationState { RECENT, HISTORY, UNKNOWN }
 internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMap(),
     val mirror: Y115Snapshot = Y115Snapshot(),
     val ownedEvidence: Map<String, Set<String>> = emptyMap(),
@@ -51,6 +52,21 @@ internal data class ResourceState(val works: Map<String, WorkEvidence> = emptyMa
     private val knownLtx by lazy { works.values.flatMap { it.ltx }.toSet() }
     fun owns(hash: String): Boolean = ownershipEnabled &&
         (ownedEvidence[hash].orEmpty().any { it in mirror.allowedLocations } || mirror.owns(hash))
+    fun locationState(hash:String?):OwnedLocationState {
+        if(hash==null||!owns(hash))return OwnedLocationState.UNKNOWN
+        if(mirror.hasFreshLocation(hash))return OwnedLocationState.RECENT
+        if(mirror.live && System.currentTimeMillis()-mirror.syncedAt in 0..Y115Mirror.MAX_AGE)
+            return OwnedLocationState.HISTORY
+        return OwnedLocationState.UNKNOWN
+    }
+    fun workLocationState(url:String):OwnedLocationState {
+        val hashes=works[workKey(url)]?.hashes.orEmpty().filter(::owns)
+        return when{
+            hashes.any{locationState(it)==OwnedLocationState.RECENT}->OwnedLocationState.RECENT
+            hashes.any{locationState(it)==OwnedLocationState.HISTORY}->OwnedLocationState.HISTORY
+            else->OwnedLocationState.UNKNOWN
+        }
+    }
     fun flags(url: String): ResourceFlags {
         val evidence = works[workKey(url)] ?: return ResourceFlags()
         return ResourceFlags(evidence.hashes.any { it in knownLtx }, evidence.hashes.any(::owns))

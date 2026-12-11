@@ -29,6 +29,7 @@ internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: ()
     val scope = rememberCoroutineScope()
     val diagnostics = LocalCatalogDiagnostics.current
     val hash = MagnetTools.hash(magnet.uri)
+    val locationState = LocalResourceState.current.locationState(hash)
     var locating by remember(hash) { mutableStateOf(false) }
     ListItem(
         colors = if (flags.ltx) ListItemDefaults.colors(
@@ -53,7 +54,12 @@ internal fun MagnetResourceRow(magnet: Magnet, flags: ResourceFlags, onClick: ()
                             finally { locating = false }
                         }
                     }
-                }) else null)
+                }) else null, locationState = locationState)
+                if (flags.owned) Text(when(locationState) {
+                    OwnedLocationState.RECENT -> "近期核实"
+                    OwnedLocationState.HISTORY -> "历史记录 · 待定位"
+                    OwnedLocationState.UNKNOWN -> "位置待核实"
+                },style = MaterialTheme.typography.bodySmall)
                 if (magnet.size.isNotBlank()) Text(magnet.size, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall)
                 if (magnet.date.isNotBlank()) Text(magnet.date, style = MaterialTheme.typography.bodySmall, maxLines = 1)

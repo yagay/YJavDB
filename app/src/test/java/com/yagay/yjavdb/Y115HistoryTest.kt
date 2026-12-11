@@ -57,4 +57,14 @@ class Y115HistoryTest {
         assertTrue(snapshot.confirmedLocations(hash,now).isEmpty())
         assertTrue(snapshot.confirmedLocations("other",now).isEmpty())
     }
+    @Test fun historicalOwnershipDoesNotImplyFreshLocation() {
+        val snapshot = Y115Snapshot(syncedAt=now,live=true,
+            historyEntries=mapOf(hash to mapOf("downloaded" to 1L)))
+        assertTrue(snapshot.owns(hash,now))
+        assertFalse(snapshot.hasFreshLocation(hash,now))
+        val fresh=snapshot.copy(entries=mapOf(hash to mapOf("saved" to now)))
+        assertTrue(fresh.hasFreshLocation(hash,now))
+        assertFalse(fresh.copy(live=false).hasFreshLocation(hash,now))
+        assertFalse(fresh.copy(allowedLocations=setOf("temp")).hasFreshLocation(hash,now))
+    }
 }
