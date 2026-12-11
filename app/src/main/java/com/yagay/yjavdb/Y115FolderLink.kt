@@ -2,6 +2,7 @@ package com.yagay.yjavdb
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.os.BadParcelableException
@@ -14,6 +15,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Primitive-only authenticated launch protocol; never sends a magnet download intent. */
 internal object Y115FolderLink {
+    private tailrec fun activityFor(context: Context): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> if (context.baseContext === context) null else activityFor(context.baseContext)
+        else -> null
+    }
     suspend fun open(context: Context, hash: String, diagnostics: CatalogDiagnostics?) {
         val key = Btih.normalize(hash) ?: return
         var stage = 1
@@ -45,8 +51,12 @@ internal object Y115FolderLink {
             val intent = Intent("com.yagay.y115.action.LOCATE_MAGNET_FOLDER")
                 .setClassName(Y115Mirror.PACKAGE,"github.zerorooot.nap511.y115.MagnetFolderLocatorActivity")
                 .putExtra("locator_ticket",ticket)
-            if(context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            // Always open in the current foreground Activity task, even when Compose
+            // passes a themed ContextWrapper. A new task loses the caller back stack.
+            val activity = activityFor(context) ?: error("Foreground activity required")
+            check(!activity.isFinishing && !activity.isDestroyed)
+            activity.startActivity(intent)
+            diagnostics?.event("folder_link_same_task")
             diagnostics?.event("folder_link_launch_sent")
             stage = 4
             val received = withTimeoutOrNull(5000L) {
