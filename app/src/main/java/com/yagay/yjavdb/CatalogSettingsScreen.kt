@@ -63,6 +63,11 @@ internal fun CatalogSettingsScreen(db: CatalogDataState, linked: LinkState, mobi
             }
         }
         item {
+            SettingsSection("115云端备份", openSection == "backup", { openSection = if (openSection == "backup") "" else "backup" }) {
+                CatalogCloudBackupSettings()
+            }
+        }
+        item {
             SettingsSection("资源标记检测", openSection == "preview", { openSection = if (openSection == "preview") "" else "preview" }) {
                 ResourceScanSettingsPanel(preview)
             }

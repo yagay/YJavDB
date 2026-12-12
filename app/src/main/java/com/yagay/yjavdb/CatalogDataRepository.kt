@@ -45,7 +45,8 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     }
     fun refresh() = work("refresh") {
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"),
-            history = store.pages("history"), magnets = store.magnets(), visitedWorks = store.visitedWorks())
+            history = store.pages("history"), magnets = store.magnets(), works = store.loadEvidence(),
+            observations = store.loadObservations(), ownedEvidence = store.loadOwnedEvidence(), visitedWorks = store.visitedWorks())
     }
     fun visit(url: String, title: String) = work("visit") {
         if (valid(url)) {
