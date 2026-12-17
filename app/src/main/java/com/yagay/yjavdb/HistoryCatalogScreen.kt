@@ -106,7 +106,13 @@ internal fun HistoryCatalogScreen(
                     if(workKey(item.url) == null) SavedPageRow(item,userAgent) { onCategory(item.url) }
                     else {
                         val card = MovieCard(item.url,item.title,item.code,item.cover)
-                        PosterCard(card,userAgent,onImageFailure = {},largeCover = columns == 1) { onMovie(card,visible) }
+                        Column {
+                            PosterCard(card,userAgent,onImageFailure = {},largeCover = columns == 1) { onMovie(card,visible) }
+                            if(item.visitedAt>0) Text("最近浏览：" + formatVisitTime(item.visitedAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                        }
                     }
                 }
             }
