@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun FullDetailScreen(
     movie: MovieCard, info: MovieDetails?, extras: DetailExtras?, magnets: List<Magnet>,
-    detailStatus: String, onRetry: () -> Unit,
+    detailStatus: String, onRetry: () -> Unit, visitTimes: VisitTimes?,
     bookmarked: Boolean, userAgent: String,
     onBookmark: () -> Unit, onMagnets: () -> Unit,
     showResourceSheet: Boolean, ltxOnlyOnOpen: Boolean, ltxFirst: Boolean, sheetMagnets: List<Magnet>,
@@ -81,6 +81,8 @@ fun FullDetailScreen(
             Text("影片资料", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             val details = listOf(
                 Triple("发行日期", info?.releaseDate.orEmpty(), ""),
+                Triple("首次浏览", visitTimes?.first?.let(::formatVisitTime).orEmpty(), ""),
+                Triple("上次浏览", visitTimes?.previous?.let(::formatVisitTime).orEmpty(), ""),
                 Triple("时长", info?.duration.orEmpty(), ""),
                 Triple("演员", info?.actors.orEmpty(), "演员"),
                 Triple("导演", info?.director.orEmpty(), "导演"),
@@ -234,3 +236,7 @@ fun FullDetailScreen(
         )
     }
 }
+
+internal fun formatVisitTime(timestamp: Long): String = java.text.SimpleDateFormat(
+    "yyyy-MM-dd HH:mm", java.util.Locale.getDefault()
+).format(java.util.Date(timestamp))
