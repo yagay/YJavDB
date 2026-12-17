@@ -8,7 +8,9 @@ import android.database.sqlite.SQLiteOpenHelper
 data class Page(val url: String, val title: String, val visitedAt: Long, val cover: String = "", val code: String = "")
 data class Magnet(val uri: String, val label: String, val size: String, val pageUrl: String = "", val name: String = "", val date: String = "")
 
-class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9) {
+data class VisitTimes(val first: Long, val previous: Long?, val latest: Long)
+
+class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 10) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL,added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY,title TEXT NOT NULL,visited INTEGER NOT NULL)")
@@ -21,6 +23,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9)
         upgradeTo7(db)
         upgradeTo8(db)
         upgradeTo9(db)
+        upgradeTo10(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) upgradeTo2(db)
@@ -31,6 +34,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9)
         if (oldVersion < 7) upgradeTo7(db)
         if (oldVersion < 8) upgradeTo8(db)
         if (oldVersion < 9) upgradeTo9(db)
+        if (oldVersion < 10) upgradeTo10(db)
     }
     private fun upgradeTo2(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_evidence(work_key TEXT NOT NULL, hash TEXT NOT NULL, ltx INTEGER NOT NULL DEFAULT 0, observed INTEGER NOT NULL, PRIMARY KEY(work_key,hash))")
@@ -76,6 +80,20 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9)
         db.execSQL("CREATE INDEX IF NOT EXISTS bookmarks_order ON bookmarks(added DESC,url DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS magnets_order ON magnets(added DESC,uri DESC)")
     }
+    private fun upgradeTo10(db: SQLiteDatabase) {
+        val columns = db.rawQuery("PRAGMA table_info(visited_work)", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+        }
+        if ("last_visited" !in columns) db.execSQL("ALTER TABLE visited_work ADD COLUMN last_visited INTEGER NOT NULL DEFAULT 0")
+        if ("previous_visited" !in columns) db.execSQL("ALTER TABLE visited_work ADD COLUMN previous_visited INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE visited_work SET last_visited=COALESCE((SELECT MAX(h.visited) FROM history h WHERE instr(h.url,visited_work.work_key)>0),first_visited) WHERE last_visited=0")
+    }
+    internal fun visitTimes(): Map<String, VisitTimes> = readableDatabase.rawQuery(
+        "SELECT work_key,first_visited,previous_visited,last_visited FROM visited_work",null
+    ).use { c -> buildMap {
+        while(c.moveToNext()) put(c.getString(0), VisitTimes(c.getLong(1),
+            c.getLong(2).takeIf { it>0 }, c.getLong(3)))
+    } }
     private fun insertVisited(db: SQLiteDatabase,key: String,at: Long) {
         val values = ContentValues().apply { put("work_key",key); put("first_visited",at) }
         db.insertWithOnConflict("visited_work",null,values,SQLiteDatabase.CONFLICT_IGNORE)
@@ -199,7 +217,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "catalog.db", null, 9)
         db.beginTransaction()
         try {
             // Commit the permanent mark and the ordinary history entry together.
-            workKey(url)?.let { insertVisited(db,it,System.currentTimeMillis()) }
+            val now = System.currentTimeMillis()
+            workKey(url)?.let { key ->
+                insertVisited(db,key,now)
+                db.execSQL("UPDATE visited_work SET previous_visited=CASE WHEN last_visited>0 AND last_visited<? THEN last_visited ELSE previous_visited END, last_visited=MAX(last_visited,?) WHERE work_key=?",
+                    arrayOf(now,now,key))
+            }
             put("history", "url", url, title, "visited")
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
