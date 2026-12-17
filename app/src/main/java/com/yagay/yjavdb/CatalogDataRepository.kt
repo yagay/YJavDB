@@ -14,7 +14,8 @@ internal data class CatalogDataState(
     val works: Map<String, WorkEvidence> = emptyMap(),
     val observations: Map<String, ResourceObservation> = emptyMap(),
     val ownedEvidence: Map<String, Set<String>> = emptyMap(),
-    val visitedWorks: Set<String> = emptySet()
+    val visitedWorks: Set<String> = emptySet(),
+    val visitTimes: Map<String, VisitTimes> = emptyMap()
 )
 
 /** Serialize DB operations on IO. No database queries in Compose or WebView callbacks. */
@@ -31,7 +32,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
         if (!initialized) {
             migrateWorkEvidence(app, store)
             store.pruneObservations(System.currentTimeMillis())
-            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations(), store.loadOwnedEvidence(), store.visitedWorks())
+            mutable.value = CatalogDataState(store.pages("bookmarks"), store.pages("history"), store.magnets(), store.loadEvidence(), store.loadObservations(), store.loadOwnedEvidence(), store.visitedWorks(), store.visitTimes())
             initialized = true
             diagnostics.event("storage_initialized", "bookmarks" to mutable.value.bookmarks.size, "history" to mutable.value.history.size, "resources" to mutable.value.magnets.size, "index" to mutable.value.works.size)
         }
@@ -46,7 +47,7 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
     fun refresh() = work("refresh") {
         mutable.value = mutable.value.copy(bookmarks = store.pages("bookmarks"),
             history = store.pages("history"), magnets = store.magnets(), works = store.loadEvidence(),
-            observations = store.loadObservations(), ownedEvidence = store.loadOwnedEvidence(), visitedWorks = store.visitedWorks())
+            observations = store.loadObservations(), ownedEvidence = store.loadOwnedEvidence(), visitedWorks = store.visitedWorks(), visitTimes = store.visitTimes())
     }
     fun visit(url: String, title: String) = work("visit") {
         if (valid(url)) {
@@ -56,7 +57,8 @@ internal class CatalogDataRepository(context: Context, private val scope: Corout
             val entry = store.page("history",url)
             mutable.value = previous.copy(history = if(entry == null) previous.history else
                 (listOf(entry) + previous.history.filterNot { it.url == url }).sortedWith(compareByDescending<Page> { it.visitedAt }.thenByDescending { it.url }),
-                visitedWorks = if (key == null || key in previous.visitedWorks) previous.visitedWorks else previous.visitedWorks + key)
+                visitedWorks = if (key == null || key in previous.visitedWorks) previous.visitedWorks else previous.visitedWorks + key,
+                visitTimes = store.visitTimes())
             if (key != null && key !in previous.visitedWorks) diagnostics.event("visited_work_saved")
         }
     }
