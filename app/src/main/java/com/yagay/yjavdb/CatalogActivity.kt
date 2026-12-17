@@ -735,6 +735,7 @@ class CatalogActivity : ComponentActivity() {
                                 info = info,
                                 extras = page.snapshot?.extras?.takeIf { sameMoviePage(it.url, item.url) },
                                 detailStatus = page.detailStatus,
+                                visitTimes = workKey(item.url)?.let { db.visitTimes[it] },
                                 onRetry = web::reload,
                                 magnets = page.snapshot?.takeIf { sameMoviePage(it.url, item.url) && !it.blocked }?.magnets.orEmpty(),
                                 bookmarked = db.bookmarks.any { it.url == item.url },
