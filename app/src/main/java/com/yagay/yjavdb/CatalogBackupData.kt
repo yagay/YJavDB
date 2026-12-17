@@ -17,7 +17,7 @@ internal object CatalogBackupData {
         table("history","url title visited","url","visited"),
         table("bookmarks","url title added","url","added"),
         table("magnets","uri label size page_url added display_name source_date","uri","added"),
-        table("visited_work","work_key first_visited","work_key",oldest="first_visited"),
+        table("visited_work","work_key first_visited last_visited previous_visited","work_key",oldest="first_visited"),
         table("work_evidence","work_key hash ltx observed","work_key hash","observed"),
         table("work_metadata","work_key cover code","work_key"),
         table("owned_evidence","hash location confirmed","hash location",oldest="confirmed")
@@ -74,19 +74,20 @@ internal object CatalogBackupData {
                     require(rows.length()<=500000)
                     for(i in 0 until rows.length()){
                         val row=rows.getJSONArray(i)
-                        require(row.length()==t.columns.size)
+                        require(row.length()==t.columns.size || (t.name=="visited_work" && row.length()==2))
                         val v=ContentValues()
                         t.columns.forEachIndexed{j,k->
                             if(row.isNull(j)){require(k=="page_url");v.putNull(k)}
                             else{
                                 val value=row.getString(j)
                                 require(value.length<=65536)
-                                if(k in setOf("visited","added","first_visited","observed","confirmed")){
+                                if(k in setOf("visited","added","first_visited","last_visited","previous_visited","observed","confirmed")){
                                     val n=value.toLong();require(n>=0);v.put(k,n)
                                 }else if(k=="ltx"){require(value=="0"||value=="1");v.put(k,value.toInt())}
                                 else v.put(k,value)
                             }
                         }
+                        if(t.name=="visited_work" && row.length()==2) { v.put("last_visited",v.getAsLong("first_visited")); v.put("previous_visited",0L) }
                         validate(t.name,v)
                         merge(db,t,v)
                         count++
@@ -132,7 +133,10 @@ internal object CatalogBackupData {
                     arrayOf<Any>(incoming,v.getAsInteger("ltx"),*args))
             }else db.update(t.name,v,"$where AND $latest < ?",args+incoming.toString())
         }else if(oldest!=null){
-            db.execSQL("UPDATE ${t.name} SET $oldest=MIN($oldest,?) WHERE $where",arrayOf<Any>(v.getAsLong(oldest),*args))
+            if(t.name=="visited_work") {
+                db.execSQL("UPDATE visited_work SET first_visited=MIN(first_visited,?), last_visited=MAX(last_visited,?), previous_visited=MAX(previous_visited,?) WHERE $where",
+                    arrayOf<Any>(v.getAsLong("first_visited"),v.getAsLong("last_visited"),v.getAsLong("previous_visited"),*args))
+            } else db.execSQL("UPDATE ${t.name} SET $oldest=MIN($oldest,?) WHERE $where",arrayOf<Any>(v.getAsLong(oldest),*args))
         }else if(t.name=="work_metadata"){
             db.execSQL("UPDATE work_metadata SET cover=CASE WHEN cover='' THEN ? ELSE cover END,code=CASE WHEN code='' THEN ? ELSE code END WHERE $where",
                 arrayOf<Any>(v.getAsString("cover"),v.getAsString("code"),*args))
