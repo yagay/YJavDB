@@ -44,7 +44,7 @@ class StoreMigrationTest {
         }
         legacy.close()
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals(setOf("/v/example"),store.visitedWorks())
@@ -84,7 +84,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 2
         }
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
             assertTrue(store.loadObservations().isEmpty())
         }
@@ -99,7 +99,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 3
         }
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             store.pruneObservations(now)
             assertEquals(setOf("/v/recent"),store.loadObservations().keys)
             assertEquals(setOf(hash),store.loadEvidence()["/v/example"]?.ltx)
@@ -112,7 +112,7 @@ class StoreMigrationTest {
             store.writableDatabase.version = 5
         }
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             store.writeOwnedEvidence(mapOf(hash to setOf("saved")))
             store.writeOwnedEvidence(mapOf(hash to setOf("played","invalid")))
             store.recordObservation("/v/example",ResourceObservation(1000,true))
@@ -175,7 +175,7 @@ class StoreMigrationTest {
             store.writableDatabase.execSQL("INSERT INTO history VALUES(?,?,?)",arrayOf("https://javdb.com/tags","list",3L))
         }
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             assertEquals(setOf("/v/example"),store.visitedWorks())
             store.history("https://javdb.com/v/new","new")
             store.history("https://javdb.com/v/new","again")
@@ -208,7 +208,7 @@ class StoreMigrationTest {
             }
         }
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             assertEquals("",store.magnets().single().date)
             assertEquals(uri,store.magnets().single().uri)
             assertEquals("sample",store.magnets().single().label)
@@ -239,7 +239,7 @@ class StoreMigrationTest {
         old.writableDatabase.execSQL("INSERT INTO bookmarks VALUES(?,?,?)",arrayOf(url,"saved",3L))
         old.close()
         Store(context).use { store ->
-            assertEquals(9,store.writableDatabase.version)
+            assertEquals(10,store.writableDatabase.version)
             assertEquals("visited",store.pages("history").single().title)
             assertEquals("saved",store.pages("bookmarks").single().title)
             assertEquals(setOf("/v/example"),store.visitedWorks())
