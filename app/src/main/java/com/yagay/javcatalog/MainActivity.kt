@@ -13,6 +13,8 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import com.yagay.common.services.YScopedDiskCache
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -58,6 +60,30 @@ class MainActivity : Activity() {
     private var pendingDetailUrl: String? = null
     private val imagePool = Executors.newFixedThreadPool(3)
     private val covers = object : LruCache<String, Bitmap>(24) {}
+    private object CoverDisk {
+        private val epoch = AtomicLong()
+        private val io = Executors.newSingleThreadExecutor { r -> Thread(r,"cover-cache-clear").apply { isDaemon=true } }
+        private var cache: YScopedDiskCache? = null
+        @Synchronized private fun instance(context: Context): YScopedDiskCache {
+            return cache ?: YScopedDiskCache(java.io.File(context.cacheDir,"ycommon-covers"),32L*1024*1024,128).also{cache=it}
+        }
+        fun generation()=epoch.get()
+        @Synchronized fun read(context:Context,url:String,generation:Long):ByteArray? =
+            if(generation==epoch.get()) runCatching{instance(context).get("covers",1,url)}.getOrNull() else null
+        @Synchronized fun write(context:Context,url:String,bytes:ByteArray,generation:Long) {
+            if(generation==epoch.get()) runCatching{instance(context).put("covers",1,url,bytes,24L*60*60*1000)}
+        }
+        fun clear(context:Context) {
+            epoch.incrementAndGet()
+            val app=context.applicationContext
+            io.execute { synchronized(this) { runCatching{instance(app).clear()} } }
+        }
+    }
+    private fun clearCoverCache() {
+        covers.evictAll()
+        CoverDisk.clear(applicationContext)
+    }
+
     private var listing: MovieListing? = null
     private var siteNavigation: SiteNavigation? = null
     private var categoryQuery = ""
@@ -520,34 +546,36 @@ class MainActivity : Activity() {
         if (imageUrl.scheme != "https" || imageUrl.host.isNullOrBlank()) return
         val cached = covers.get(rawUrl)
         if (cached != null) { view.setImageBitmap(cached); return }
+        val generation=CoverDisk.generation()
+        val diskEnabled=prefs.getBoolean("native_cover_disk_cache",false)
         imagePool.execute {
             try {
-                val connection = URL(rawUrl).openConnection().apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    setRequestProperty("Accept", "image/*")
-                }
-                val bitmap = connection.getInputStream().use { stream ->
-                    val buffer = ByteArray(16 * 1024)
-                    val output = java.io.ByteArrayOutputStream()
-                    while (output.size() <= 2 * 1024 * 1024) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
+                val local=if(diskEnabled)CoverDisk.read(applicationContext,rawUrl,generation) else null
+                val bytes=local ?: URL(rawUrl).openConnection().apply {
+                    connectTimeout=5000
+                    readTimeout=5000
+                    setRequestProperty("Accept","image/*")
+                }.getInputStream().use { stream ->
+                    val buffer=ByteArray(16*1024)
+                    val output=java.io.ByteArrayOutputStream()
+                    while(output.size()<=2*1024*1024) {
+                        val count=stream.read(buffer)
+                        if(count<0)break
+                        output.write(buffer,0,count)
                     }
-                    if (output.size() > 2 * 1024 * 1024) null else {
-                        val bytes = output.toByteArray()
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        val sample = maxOf(1, maxOf(bounds.outWidth / 500, bounds.outHeight / 700))
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                            BitmapFactory.Options().apply { inSampleSize = sample })
-                    }
-                }
-                if (bitmap != null) {
-                    covers.put(rawUrl, bitmap)
+                    if(output.size()>2*1024*1024)null else output.toByteArray()
+                } ?: return@execute
+                val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                val sample=maxOf(1,maxOf(bounds.outWidth/500,bounds.outHeight/700))
+                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
+                if(bitmap!=null && generation==CoverDisk.generation()) {
+                    if(local==null && diskEnabled && prefs.getBoolean("native_cover_disk_cache",false))
+                        CoverDisk.write(applicationContext,rawUrl,bytes,generation)
+                    covers.put(rawUrl,bitmap)
                     runOnUiThread {
-                        if (!isDestroyed && !isFinishing && view.parent != null) view.setImageBitmap(bitmap)
+                        if(!isDestroyed && !isFinishing && view.parent!=null && generation==CoverDisk.generation())
+                            view.setImageBitmap(bitmap)
                     }
                 }
             } catch (_: Exception) { /* Missing covers are non-fatal. */ }
@@ -592,7 +620,8 @@ class MainActivity : Activity() {
     private fun showSettings(list: LinearLayout) {
         list.addView(label("浏览设置", 20f))
         list.addView(label("默认使用网站现有页面，不进行后台采集或批量抓取。"))
-        setting(list, "原生片单加载封面", "native_covers", true) { showTab("catalog") }
+        setting(list, "原生片单加载封面", "native_covers", true) { if(!it)clearCoverCache(); showTab("catalog") }
+        setting(list, "本地封面缓存（24 小时）", "native_cover_disk_cache", false) { if(!it)clearCoverCache() }
         setting(list, "加载网页图片", "images", true) { web.settings.loadsImagesAutomatically = it; web.reload() }
         setting(list, "桌面版页面", "desktop", false) { enabled ->
             web.settings.useWideViewPort = true
@@ -613,10 +642,10 @@ class MainActivity : Activity() {
                 message("分类缓存已清除，下次加载网页时会重新读取")
             }
         })
-        list.addView(button("清除网页缓存") { web.clearCache(true); message("已清除缓存") })
+        list.addView(button("清除网页缓存") { web.clearCache(true); clearCoverCache(); message("已清除缓存") })
         list.addView(button("清除登录 Cookie（会退出网站账号）") {
             confirm("确定清除 Cookie 并退出网站登录？") {
-                CookieManager.getInstance().removeAllCookies { message("已清除 Cookie"); web.reload() }
+                clearCoverCache(); CookieManager.getInstance().removeAllCookies { message("已清除 Cookie"); web.reload() }
             }
         })
         list.addView(label("最近主页面错误：$lastMainFrameError", 12f))
