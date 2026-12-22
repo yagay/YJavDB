@@ -31,6 +31,10 @@ import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(com.yagay.common.sdk.plugin.YPluginRuntime.wrap(base))
+    }
+
     private val home = "https://javdb.com/"
     private lateinit var store: Store
     private lateinit var web: WebView
